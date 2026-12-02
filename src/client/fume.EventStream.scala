@@ -186,6 +186,8 @@ object EventStream:
             failure() = error
             throw error
 
+          relent()
+
         // A short wait, so a finished suite is noticed at once: the slack compounds over a
         // classpath of hundreds of suites.
         def drained(): Boolean =
@@ -300,9 +302,12 @@ object EventStream:
 
           // `stream` answers the suite's exit status; anything else is taken as a failure.
           val task = async:
-            loader.use(stream.invoke(instance, suite.s, arguments.s, output): Any) match
-              case exit: Int => exit
-              case _         => 1
+            val status: Int =
+              loader.use(stream.invoke(instance, suite.s, arguments.s, output): Any) match
+                case exit: Int => exit
+                case _         => 1
+
+            relent(status)
 
           // The task is single-owner and awaited exactly once after the frame chain is
           // exhausted; the separation checker cannot see that through the capture-polymorphic

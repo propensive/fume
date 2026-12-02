@@ -58,7 +58,7 @@ object Render:
   // Terse output — CI logs, Claude Code — takes the same words with no styling at all, for the
   // same reason the tables lose their colour there: the reader is a log, or a machine.
   //
-  // A failure is announced after its code's label, `[↯/f.31.3] no test suites were found…`, as
+  // A failure is announced after its code's label, `↯/f.31.3 no test suites were found…`, as
   // fulminate labels an error's message (see `FumeBolts`).
   def announce(message: Text, code: Optional[fulminate.Bolt] = Unset)(using Stdio, Environment)
   :   Unit =
