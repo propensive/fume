@@ -179,7 +179,7 @@ object Worker:
         case Channel.Frame.Closed               => aborted() = true
         case _                                  => recur()
 
-      recur()
+      relent(recur())
 
     maxLoad.let: text => safely(text.as[Double]).let(settle(_, aborted))
 

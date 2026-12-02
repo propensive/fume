@@ -1620,12 +1620,12 @@ object Tests extends Suite(m"Fume tests"):
       test(m"a rejection's code is carried by the controller's"):
         FumeBolts.rejected(FumeBolts(FumeBolts.rejection, 3).text).label
 
-      . assert(_ == t"[↯/f.31.7.2/f.31.1.3]")
+      . assert(_ == t"↯/f.31.7.2/f.31.1.3")
 
       test(m"a rejection whose code cannot be parsed is reported by the controller's alone"):
         FumeBolts.rejected(t"not a code").label
 
-      . assert(_ == t"[↯/f.31.7.2]")
+      . assert(_ == t"↯/f.31.7.2")
 
       // The fingerprint names the protocol in the handshake, so a worker whose `Relay` differs
       // in any field, order or case refuses the connection rather than misreading it.
@@ -2177,7 +2177,18 @@ object Tests extends Suite(m"Fume tests"):
         val stored: RunRecord = record(id, List(tinySuite), t"passed")
         Runs.write(stored)
         val writer: Optional[Runs.Writer] = Runs.writer(id, 1)
-        frames.each: frame => writer.let(_.frame(frame))
+
+        // By recursion, not `each`, whose lambda would take a frame as an array which may be
+        // read (`Array[Byte]^{any.rd}`), which is not the pure `Data` a writer's `frame` takes.
+        def write(frames: List[Data]): Unit = frames match
+          case frame :: more =>
+            writer.let(_.frame(frame))
+            write(more)
+
+          case _ =>
+            ()
+
+        write(frames)
         writer.let(_.close())
         stored
 
@@ -2333,7 +2344,7 @@ object Tests extends Suite(m"Fume tests"):
           val call: Text = t"""{"name":"run","arguments":{"id":"20000101-000000-none"}}"""
           val result: Json = rpc(t"tools/call", call).result
           val text: Optional[Text] = result.content.as[List[Json]].head.let(_.text.as[Text])
-          (result.isError.as[Boolean], text.let(_.starts(t"[↯/f.29.1.2] no run is known")))
+          (result.isError.as[Boolean], text.let(_.starts(t"↯/f.29.1.2 no run is known")))
 
       . assert(_ == (true, true))
 
@@ -2348,7 +2359,7 @@ object Tests extends Suite(m"Fume tests"):
       test(m"an API error's message follows its code's label"):
         Api.Error(Api.Error.Reason.NoEntries).getMessage.nn.tt
 
-      . assert(_ == t"[↯/f.29.1.3] the classpath names no entries")
+      . assert(_ == t"↯/f.29.1.3 the classpath names no entries")
 
       test(m"a connection which could not be made carries Pyrocosm's code for the reason"):
         val reason: pyrocosm.Peer.Error.Reason = pyrocosm.Peer.Error.Reason.Unreachable(t"far")
@@ -2365,7 +2376,7 @@ object Tests extends Suite(m"Fume tests"):
         Render.announce(message, FumeBolts(FumeBolts.noSuites))
         buffer.toString("UTF-8").nn.tt.trim
 
-      . assert(_ == t"[↯/f.31.3] no test suites were found on the classpath")
+      . assert(_ == t"↯/f.31.3 no test suites were found on the classpath")
 
       test(m"a message with no code is announced as it is"):
         given Environment = name => if name == t"CLAUDECODE" then t"1" else Unset

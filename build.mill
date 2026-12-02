@@ -19,7 +19,7 @@ object settings:
   // `org.scala-lang` artifact to it, since the pinned libraries name the release each was built
   // with. The fork stays TASTy-compatible across its patch releases, which is what every such
   // pin assumes.
-  val scalaVersion = "3.10.0-pro-1.1.4"
+  val scalaVersion = "3.11.0-a98892d42642338d-pro-1.3.0"
 
   // This build's version. A release's version is declared once, by its tag: the release
   // (release.sh in propensive/.github) and a snapshot (snapshot.sh) both name it in
@@ -75,6 +75,7 @@ object settings:
     // without the maps a frame in one of fume's classes resolves to a synthetic line).
     "-Zalias-captures",
     "-Zdiagnostic-givens",
+    "-Zdistinct-unions",
     "-Zgiven-prefixes",
     "-Zinline-source-maps",
     "-Zopaque-mutability",
@@ -91,6 +92,10 @@ object settings:
     "-preview",
     "-deprecation",
     "-Wunused:imports",
+    // `-Zdistinct-unions` reports `Nil` beside a list written as a literal, `List[Nothing]` and
+    // `List[element] & Populated`: two forms of proscenium's one opaque `List`, which inference
+    // did not merge, and which nothing needs to tell apart.
+    "-Wconf:msg=(?s)List.* and List.* cannot be told apart.*type List is opaque:s",
     "-Wimplausible-patterns",
     "-Xmax-inlines", "32",
     "-Yno-flexible-types",
