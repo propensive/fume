@@ -312,7 +312,7 @@ object Index:
     val builder: StringBuilder = StringBuilder()
 
     title.s.toLowerCase.nn.foreach: char =>
-      if Character.isLetterOrDigit(char) then builder.append(char)
+      if java.lang.Character.isLetterOrDigit(char) then builder.append(char)
       else if builder.length > 0 && builder.charAt(builder.length - 1) != '-'
       then builder.append('-')
 
@@ -366,8 +366,8 @@ object Index:
     term.length == 6 && term.s.forall: char => char.isDigit || (char >= 'a' && char <= 'f')
 
   private def identifier(term: Text): Boolean =
-    term.length > 0 && Character.isJavaIdentifierStart(term.s.charAt(0)) &&
-      term.s.forall(Character.isJavaIdentifierPart(_))
+    term.length > 0 && java.lang.Character.isJavaIdentifierStart(term.s.charAt(0)) &&
+      term.s.forall(java.lang.Character.isJavaIdentifierPart(_))
 
   // A selection's terms sorted by what they do: the identities union; the kinds, and each
   // `tag:` term's alternatives, intersect; the exclusions subtract.

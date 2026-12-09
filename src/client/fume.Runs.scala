@@ -81,7 +81,7 @@ object Runs:
     val digits: Text = shown.s.filter(_.isDigit).tt
     val date: Text = digits.keep(8)
     val time: Text = digits.skip(8).keep(6)
-    val entropy: Text = Uuid().show.keep(4)
+    val entropy: Text = Uuid()(using capricious.Random.secure).show.keep(4)
     t"$date-$time-$entropy"
 
   private def wellFormed(name: Text): Boolean =
