@@ -124,7 +124,8 @@ object Tests extends Suite(m"Fume tests"):
   // directory per call.
   // A fresh, empty directory under the system's temporary directory.
   private def scratch(): Path on Linux =
-    val directory: Path on Linux = temporaryDirectory[Path on Linux] / Uuid().show
+    val uuid: Uuid = Uuid()(using capricious.Random.secure)
+    val directory: Path on Linux = temporaryDirectory[Path on Linux] / uuid.show
     directory.create[Directory]()
 
   private def project(content: Text): Path on Linux =

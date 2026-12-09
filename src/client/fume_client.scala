@@ -468,7 +468,9 @@ private def dispatch()
 
             val width: Int = terminalWidth()
             val terse: Boolean = pyrocosm.Invoker.detect.terse
-            val tty: Boolean = summon[Resident].cliInput == ethereal.Terminus.Terminal
+            // A screen is a terminal at both ends: with the output piped or redirected there
+            // is no board and no load gauge, and the report is printed once, at the end.
+            val tty: Boolean = pyrocosm.Medium.detect == pyrocosm.Medium.Screen
 
             import probates.cancelProbate
             import denominative.dysasymptotics.linearSize
