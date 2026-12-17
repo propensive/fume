@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.{linearEdit, linearSize}
 import pyrocosm.Action
 
 // How a test over several axes is laid out, and how far each such test has been turned from

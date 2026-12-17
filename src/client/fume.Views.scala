@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 import probably.TestEvent
 
 // The API's view of what the daemon holds: journal runs and model states — live, for a run in

@@ -37,6 +37,7 @@ import soundness.*
 import alphabets.hexLowerCase
 import charsets.utf8Charset
 import codepages.utf8Codepage
+import dysasymptotics.linearEdit
 import filesystemBackends.javaBaseFilesystem
 import logging.silentLogging
 import providers.javaBaseProvider

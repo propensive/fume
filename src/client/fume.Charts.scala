@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.{linearEdit, linearSize}
 import fontMetrics.averageFontMetric
 import probably.TestEvent
 import pyrocosm.Inline
@@ -202,7 +202,7 @@ object Charts:
     Web.imported(Link(sonoStylesheet), phoenicia.Font.Coverage.Unknown)
 
   private val sono: Font in Web =
-    unsafely(Web.font(Typeface["Sono"].face.varying(Variation.Axis(t"MONO"), 0.0)))
+    unsafely(Web.font(Typeface["Sono"].face.varying(Face.Variation.Axis(t"MONO"), 0.0)))
 
   private val labelSize: Double = 11.5
   private val height: Double = 260.0

@@ -34,6 +34,7 @@ package fume
 
 import soundness.*
 
+import dysasymptotics.linearEdit
 import filesystemBackends.javaBaseFilesystem
 import systems.javaBaseSystem
 import temporaryDirectories.systemTemporaryDirectory

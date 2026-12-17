@@ -37,7 +37,7 @@ import java.util.concurrent as juc
 import soundness.*
 
 import codepages.utf8Codepage
-import denominative.dysasymptotics.linearAccess
+import dysasymptotics.linearAccess
 import errorDiagnostics.emptyDiagnostics
 import formatting.indentedJsonFormatting
 import internetAccess.online

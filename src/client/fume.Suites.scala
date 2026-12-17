@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 import probably.TestEvent
 
 // Discovery of Probably test suites on a user-supplied classpath. Suites are found ONLY through

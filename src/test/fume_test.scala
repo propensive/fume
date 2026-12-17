@@ -36,7 +36,7 @@ package fume
 import soundness.{Relay as _, *}
 
 import codepages.utf8Codepage
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 import filesystemBackends.javaBaseFilesystem
 import logging.silentLogging
 import probably.TestEvent
@@ -608,6 +608,29 @@ object Tests extends Suite(m"Fume tests"):
       (announced.scheduled, paths(announced), model.state().scheduled)
 
     . assert(_ == (false, List(t"root", t"root/x"), true))
+
+    test(m"the live table keeps the row of a line nothing has happened to"):
+      val model = Model()
+      val memo = Blocks.RowMemo()
+      model.handle(TestEvent.SuiteStarted(root, 0L))
+      model.handle(TestEvent.TestScheduled(testX, t"check", Unset, Nil, Nil))
+      model.handle(TestEvent.TestScheduled(testA1, t"check", Unset, Nil, Nil))
+
+      def rows(): List[Block.Row] =
+        memo.begin()
+        model.state().lines.map(memo.row(_, false)(Block.Row(Nil)))
+
+      // A row has no equality, so whether one was kept is whether it is the same object.
+      def kept(left: Block.Row, right: Block.Row): Boolean = (left, right) match
+        case (left: AnyRef, right: AnyRef) => left eq right
+
+      val before = rows()
+      model.handle(TestEvent.TestCompleted(testX, t"check", Nil, passed, Nil, 0L))
+      val after = rows()
+      (paths(model.state()), before.zip(after).map(kept(_, _)))
+
+    . assert:
+        _ == (List(t"root", t"root/x", t"root/A", t"root/A/a1"), List(true, false, true, true))
 
     test(m"a plain run's lines keep their arrival order"):
       val model = Model()
@@ -2270,7 +2293,7 @@ object Tests extends Suite(m"Fume tests"):
 
         // A spring's pull takes the tactic a truncated source raises through, so it is a
         // method rather than a lambda (Soundness 0.75.0).
-        val spring: Spring[Data] = new Spring[Data]:
+        val spring: Stream.Source[Data] = new Stream.Source[Data]:
           def apply()(using Tactic[Truncation.Error]): (Stream[Data] over Credit)^ =
             Http.Body.Fixed(body.in[Data]).stream
 

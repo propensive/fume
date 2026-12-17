@@ -39,7 +39,7 @@ import soundness.*
 
 import calendars.gregorianCalendar
 import charsets.utf8Charset
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 import pyrocosm.{Filing, Frames}
 import systems.javaBaseSystem
 import textSanitizers.skipSanitizer

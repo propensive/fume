@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.{linearEdit, linearSize}
 import probably.TestEvent
 
 // The STATIC index of tests: what the beneficence compiler plugin records, from the typed

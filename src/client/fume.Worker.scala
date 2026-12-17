@@ -35,7 +35,7 @@ package fume
 // `Relay` is fume's own message enum, not turbulence's `Relay`.
 import soundness.{Relay as _, *}
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 import environments.javaBaseEnvironment
 import probates.cancelProbate
 import pyrocosm.{Blobs, Channel, Machine, Peer, Tool}

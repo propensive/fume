@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 
 // How far a run has come, and how far it has to go: the suites are known before anything runs,
 // so the suite in flight is exact; the tests and the time ahead are forecast from the last run

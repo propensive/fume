@@ -35,7 +35,7 @@ package fume
 import soundness.*
 
 import Doc.{Column, Datum, Document, Group, Spark, Status, SummaryRow}
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.{linearEdit, linearSize}
 import probably.TestEvent
 import pyrocosm.{Block, Glyph, Inline, Tone}
 
@@ -247,30 +247,50 @@ object Blocks:
 
   // The rows of the live table, kept between refreshes: a row is rebuilt only when its entry
   // (a new object whenever it changes) or its running state has, so an unchanged test keeps
-  // the SAME row object, which is how a frontend can tell it need not be drawn again. Keyed by
-  // the line's value: an unchanged line is the same object, which a case class's equality
-  // notices before comparing anything, and two lines that happen to be equal want the same row
-  // anyway. The map is rebuilt from the lines each refresh, so a stale line's row is dropped
-  // rather than kept for ever.
+  // the SAME row object, which is how a frontend can tell it need not be drawn again. A line
+  // has no equality of its own (the events an entry holds have none), so a row is keyed by
+  // where its line stands — the suite's path, or the entry's scope, path and id — and kept
+  // beside the suite's ref or the entry it was made from, which an unchanged line still holds
+  // as the very same object. Two lines which share a key only cost each other their rows. The
+  // map is rebuilt from the lines each refresh, so a stale line's row is dropped rather than
+  // kept for ever.
   final class RowMemo:
-    @scala.caps.unsafe.untrackedCaptures
-    private var previous: Map[Model.Line, (Boolean, Block.Row)] = Map()
+    private type Subject = TestEvent.Ref | Model.Entry
 
     @scala.caps.unsafe.untrackedCaptures
-    private var current: Map[Model.Line, (Boolean, Block.Row)] = Map()
+    private var previous: Map[Text, (Subject, Boolean, Block.Row)] = Map()
+
+    @scala.caps.unsafe.untrackedCaptures
+    private var current: Map[Text, (Subject, Boolean, Block.Row)] = Map()
 
     def begin(): Unit =
       previous = current
       current = Map()
 
     def row(line: Model.Line, running: Boolean)(make: => Block.Row): Block.Row =
-      val kept: Optional[(Boolean, Block.Row)] = previous(line)
+      val subject: Subject = line match
+        case Model.Line.SuiteLine(ref)   => ref
+        case Model.Line.EntryLine(entry) => entry
+
+      val key: Text = line match
+        case Model.Line.SuiteLine(ref) =>
+          t"s:${ref.path.join(t"/")}"
+
+        case Model.Line.EntryLine(entry) =>
+          t"e:${entry.scope}:${entry.ref.path.join(t"/")}#${entry.ref.id}"
+
+      val kept: Optional[(Subject, Boolean, Block.Row)] = previous(key)
 
       val row: Block.Row =
-        kept.let { pair => if pair(0) == running then pair(1) else Unset }.or(make)
+        kept.let: triple =>
+          if same(triple(0), subject) && triple(1) == running then triple(2) else Unset
+        .or(make)
 
-      current = current.define(line, (running, row))
+      current = current.define(key, (subject, running, row))
       row
+
+    private def same(left: Subject, right: Subject): Boolean = (left, right) match
+      case (left: AnyRef, right: AnyRef) => left eq right
 
   // The live table of scheduled checks: what is running, what has finished, what waits.
   def live(state: Model.State, memo: RowMemo = RowMemo()): Optional[Block] =

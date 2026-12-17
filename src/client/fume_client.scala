@@ -473,7 +473,7 @@ private def dispatch()
             val tty: Boolean = pyrocosm.Medium.detect == pyrocosm.Medium.Screen
 
             import probates.cancelProbate
-            import denominative.dysasymptotics.linearSize
+            import dysasymptotics.linearSize
 
             if chosen.absent && suites.size < discovered.size
             then Render.announce
@@ -492,7 +492,7 @@ private def dispatch()
             trap:
               case profanity.Signal(Interrupt.Int, _, _, _) =>
                 aborted() = true
-                SignalResponse.Accept
+                Signal.Response.Accept
 
             // The `--timeout` watchdog, started here so that the deadline bounds everything
             // the run does: when it passes, it aborts the run just as Ctrl+C would, and
@@ -1477,7 +1477,7 @@ private def dispatch()
         trap:
           case profanity.Signal(Interrupt.Int, _, _, _) =>
             aborted() = true
-            SignalResponse.Accept
+            Signal.Response.Accept
 
         // The runs directory is located from this invocation's environment, for the
         // server's sake: it serves outside any invocation.
@@ -1530,7 +1530,7 @@ private def dispatch()
         trap:
           case profanity.Signal(Interrupt.Int, _, _, _) =>
             aborted() = true
-            SignalResponse.Accept
+            Signal.Response.Accept
 
         safely(Peer.identity) match
           case identity: Peer.Identity =>

@@ -36,7 +36,7 @@ import java.lang.management as jlm
 
 import soundness.*
 
-import denominative.dysasymptotics.linearAccess
+import dysasymptotics.linearAccess
 import fume.Figures.measurable
 
 // The load gate: `--max-load` holds a run back until the machine is quiet enough to measure

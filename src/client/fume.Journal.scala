@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 
 // The daemon's record of test runs: every `run` invocation is entered in the journal when it
 // starts and moves to the completed list when it finishes. The journal lives in the DAEMON,
