@@ -36,7 +36,6 @@ import java.lang.management as jlm
 
 import soundness.*
 
-import dysasymptotics.linearAccess
 import fume.Figures.measurable
 
 // The load gate: `--max-load` holds a run back until the machine is quiet enough to measure
@@ -94,8 +93,8 @@ object Load:
     def eighths(load: Double): Long = (position(load)*span*8.0).toLong
     def column(load: Double): Int = (position(load)*span).toInt
 
-  private val subscripts: List[Text] =
-    List(t"₀", t"₁", t"₂", t"₃", t"₄", t"₅", t"₆", t"₇", t"₈", t"₉")
+  private val subscripts: Sequence[Text] =
+    Sequence(t"₀", t"₁", t"₂", t"₃", t"₄", t"₅", t"₆", t"₇", t"₈", t"₉")
 
   // `₄`, `₁₆`: the value in Unicode subscript digits.
   private def subscript(value: Int): Text =

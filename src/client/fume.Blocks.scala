@@ -35,7 +35,7 @@ package fume
 import soundness.*
 
 import Doc.{Column, Datum, Document, Group, Spark, Status, SummaryRow}
-import dysasymptotics.{linearEdit, linearSize}
+import dysasymptotics.linearSize
 import probably.TestEvent
 import pyrocosm.{Block, Glyph, Inline, Tone}
 
@@ -253,19 +253,21 @@ object Blocks:
   // beside the suite's ref or the entry it was made from, which an unchanged line still holds
   // as the very same object. Two lines which share a key only cost each other their rows. The
   // map is rebuilt from the lines each refresh, so a stale line's row is dropped rather than
-  // kept for ever.
+  // kept for ever: the rows of the refresh under way are written in place, a row at a time,
+  // and become the map the next refresh reads when it begins.
   final class RowMemo:
     private type Subject = TestEvent.Ref | Model.Entry
 
     @scala.caps.unsafe.untrackedCaptures
     private var previous: Map[Text, (Subject, Boolean, Block.Row)] = Map()
 
-    @scala.caps.unsafe.untrackedCaptures
-    private var current: Map[Text, (Subject, Boolean, Block.Row)] = Map()
+    private val current: Registry.Shared[Text, (Subject, Boolean, Block.Row)] = Registry.Shared()
 
     def begin(): Unit =
-      previous = current
-      current = Map()
+      previous = current: rows =>
+        val kept: Map[Text, (Subject, Boolean, Block.Row)] = rows.snapshot()
+        rows.clear()
+        kept
 
     def row(line: Model.Line, running: Boolean)(make: => Block.Row): Block.Row =
       val subject: Subject = line match
@@ -286,7 +288,7 @@ object Blocks:
           if same(triple(0), subject) && triple(1) == running then triple(2) else Unset
         .or(make)
 
-      current = current.define(key, (subject, running, row))
+      current(_.put(key, (subject, running, row)))
       row
 
     private def same(left: Subject, right: Subject): Boolean = (left, right) match

@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import dysasymptotics.{linearEdit, linearSize}
+import dysasymptotics.linearSize
 import pyrocosm.Action
 
 // How a test over several axes is laid out, and how far each such test has been turned from
@@ -93,7 +93,12 @@ object Rotations:
 case class Rotations(counts: Map[Text, Int]):
   def of(test: Text): Int = counts(test).or(0)
   def arrange(test: Text, axes: List[Text]): List[Text] = Rotations.turn(axes, of(test))
-  def turned(test: Text): Rotations = Rotations(counts.define(test, of(test) + 1))
+
+  // One turn is one edit of a map which is a value — a board being painted keeps the one it
+  // was given — and it is made when somebody presses a button: the copy is the cost of it.
+  def turned(test: Text): Rotations =
+    import dysasymptotics.linearEdit
+    Rotations(counts.define(test, of(test) + 1))
 
 // The turns of one run's tests, as whoever watches its report has made them, and the action
 // which turns each: pressed from the button beside the test, any number of times. One per
@@ -105,20 +110,16 @@ final class Rotator:
   @scala.caps.unsafe.untrackedCaptures
   private var rotations0: Rotations = Rotations.none
 
-  @scala.caps.unsafe.untrackedCaptures
-  private var actions: Map[Text, Action] = Map()
+  private val actions: Registry.Shared[Text, Action] = Registry.Shared()
 
   def rotations: Rotations = mutex(rotations0)
 
   // The action turning a test, made when its button is first drawn.
   def action(test: Text): Action = mutex:
-    actions(test).or:
-      val action = Action(t"turn-$test")
-      actions = actions.define(test, action)
-      action
+    actions(_.establish(test)(Action(t"turn-$test")))
 
   // Turns the test `action` belongs to, if it is one of this rotator's.
   def press(action: Action): Boolean = mutex:
-    actions.to[List].seek(_(1) == action).lay(false): pair =>
+    actions(_.snapshot()).to[List].seek(_(1) == action).lay(false): pair =>
       rotations0 = rotations0.turned(pair(0))
       true

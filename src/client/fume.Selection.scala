@@ -34,7 +34,6 @@ package fume
 
 import soundness.*
 
-import dysasymptotics.{linearEdit, linearSize}
 
 // Every operand of a REPEATABLE flag (`--tag a --tag b`), where the `Text` topic reads only
 // the first occurrence's.
@@ -86,6 +85,7 @@ object Selection:
     def named(flag: Text, long: Text, short: Text): Boolean =
       flag == t"--$long" || flag.starts(t"--$long=") || flag == t"-$short"
 
+    // Each of the five is gathered newest first, and put in the order written at the end.
     def recur
       ( remaining: List[Text],
         kinds:     List[Text],
@@ -100,19 +100,19 @@ object Selection:
           val switch: Boolean = kindNames.exists: kind => flag == t"--$kind"
 
           if switch
-          then recur(tail, kinds :+ flag.skip(2), tags, axes, excludes, terms)
+          then recur(tail, flag.skip(2) :: kinds, tags, axes, excludes, terms)
           else if named(flag, t"kind", t"k") then
             val (operand, rest) = value(flag, tail)
-            recur(rest, kinds + operand.lay(Nil: List[Text])(List(_)), tags, axes, excludes, terms)
+            recur(rest, operand.lay(kinds)(_ :: kinds), tags, axes, excludes, terms)
           else if named(flag, t"tag", t"t") then
             val (operand, rest) = value(flag, tail)
-            recur(rest, kinds, tags + operand.lay(Nil: List[Text])(List(_)), axes, excludes, terms)
+            recur(rest, kinds, operand.lay(tags)(_ :: tags), axes, excludes, terms)
           else if named(flag, t"axis", t"a") then
             val (operand, rest) = value(flag, tail)
-            recur(rest, kinds, tags, axes + operand.lay(Nil: List[Text])(List(_)), excludes, terms)
+            recur(rest, kinds, tags, operand.lay(axes)(_ :: axes), excludes, terms)
           else if named(flag, t"exclude", t"x") then
             val (operand, rest) = value(flag, tail)
-            recur(rest, kinds, tags, axes, excludes + operand.lay(Nil: List[Text])(List(_)), terms)
+            recur(rest, kinds, tags, axes, operand.lay(excludes)(_ :: excludes), terms)
           else if skipped.has(flag) then
             val following: List[Text] = tail match
               case _ :: rest => rest
@@ -123,10 +123,10 @@ object Selection:
             recur(tail, kinds, tags, axes, excludes, terms)
 
         case term :: tail =>
-          recur(tail, kinds, tags, axes, excludes, terms :+ term)
+          recur(tail, kinds, tags, axes, excludes, term :: terms)
 
         case _ =>
-          lower(kinds, tags, axes, excludes, terms)
+          lower(kinds.reverse, tags.reverse, axes.reverse, excludes.reverse, terms.reverse)
 
     recur(arguments, Nil, Nil, Nil, Nil, Nil)
 

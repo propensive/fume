@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import dysasymptotics.{linearEdit, linearSize}
+import dysasymptotics.linearSize
 import probably.TestEvent
 
 // The accumulated state of a run's event streams — every suite of the run folds into the one
@@ -54,20 +54,28 @@ object Model:
     case EntryLine(entry: Entry)
 
   // One named test's accumulated results: unit-test outcomes per coordinate, and the
-  // measurement records of the other kinds, in arrival order.
+  // measurement records of the other kinds. Each is KEPT newest first (`completed`, `benched`,
+  // `strained`), so that a result joins those before it without copying them — a test over ten
+  // thousand coordinates would otherwise copy fifty million cells — and READ in arrival order
+  // (`completions`, `benches`, `strains`), reversed once for each entry that is read: an entry
+  // is replaced whenever a result arrives, and whoever reads one reads the whole of it anyway.
   case class Entry
-    ( ref:         TestEvent.Ref,
-      kind:        Optional[Text],
-      completions: List[(List[TestEvent.Coordinate], TestEvent.Outcome)],
-      benches:     List[TestEvent.BenchmarkRecorded],
-      strains:     List[TestEvent.StrainRecorded],
-      hotspots:    Optional[TestEvent.HotspotsRecorded],
-      anchor:      Optional[TestEvent.AnchorRecorded],
+    ( ref:       TestEvent.Ref,
+      kind:      Optional[Text],
+      completed: List[(List[TestEvent.Coordinate], TestEvent.Outcome)],
+      benched:   List[TestEvent.BenchmarkRecorded],
+      strained:  List[TestEvent.StrainRecorded],
+      hotspots:  Optional[TestEvent.HotspotsRecorded],
+      anchor:    Optional[TestEvent.AnchorRecorded],
       // The axes a listing pre-pass announced for the test, with their values where they are
       // known ahead: what a chart can lay out before a single record arrives.
-      axes:        List[TestEvent.AxisSchedule] = Nil,
+      axes:      List[TestEvent.AxisSchedule] = Nil,
       // The suite class the entry arrived under (`enter`), which its ref does not name.
-      scope:       Text = t"" )
+      scope:     Text = t"" ):
+
+    lazy val completions: List[(List[TestEvent.Coordinate], TestEvent.Outcome)] = completed.reverse
+    lazy val benches: List[TestEvent.BenchmarkRecorded] = benched.reverse
+    lazy val strains: List[TestEvent.StrainRecorded] = strained.reverse
 
   case class State
     ( lines:          List[Line],
@@ -98,14 +106,15 @@ final class Model:
   @scala.caps.unsafe.untrackedCaptures
   private var ordered0: Optional[List[Text]] = Unset
 
-  @scala.caps.unsafe.untrackedCaptures
-  private var suites0: Ledger[Text, TestEvent.Ref] = Ledger()
+  // The suites, the entries and the details by key, each written in place: an event changes
+  // one of them, and a table which was copied for every event would cost a run the square of
+  // its tests. Nothing reads them but under the mutex, by key; the details alone are read in
+  // order, which is the order each test's first was written in.
+  private val suites0: Registry.Shared[Text, TestEvent.Ref] = Registry.Shared()
+  private val entries0: Registry.Shared[Text, Entry] = Registry.Shared()
 
-  @scala.caps.unsafe.untrackedCaptures
-  private var entries0: Ledger[Text, Entry] = Ledger()
-
-  @scala.caps.unsafe.untrackedCaptures
-  private var details0: Ledger[Text, (TestEvent.Ref, List[TestEvent])] = Ledger()
+  private val details0: Register.Shared[Text, (TestEvent.Ref, List[TestEvent])] =
+    Register.Shared()
 
   @scala.caps.unsafe.untrackedCaptures
   private var active0: List[TestEvent.Ref] = Nil
@@ -153,19 +162,20 @@ final class Model:
   private def suiteLine(ref: TestEvent.Ref): Unit =
     val key = suitePath(ref.path)
 
-    if suites0(key).absent then
-      suites0 = suites0.define(key, ref)
+    if suites0(_.claim(key, ref)) then
       lines0 = (t"s:$key", scope0) :: lines0
       ordered0 = Unset
     else if ref.file != t"" then
       // A real `SuiteStarted` ref replaces a scheduled placeholder, in place.
-      suites0 = suites0.define(key, ref)
+      suites0(_.put(key, ref))
 
   private def entry(ref: TestEvent.Ref, kind: Optional[Text]): Entry =
-    entries0(key(ref)).or:
+    val key: Text = this.key(ref)
+
+    entries0(_.probe(key, Unset)).or:
       val entry = Entry(ref, kind, Nil, Nil, Nil, Unset, Unset, Nil, scope0)
-      entries0 = entries0.define(key(ref), entry)
-      lines0 = (t"e:${key(ref)}", scope0) :: lines0
+      entries0(_.put(key, entry))
+      lines0 = (t"e:$key", scope0) :: lines0
       ordered0 = Unset
       entry
 
@@ -179,7 +189,8 @@ final class Model:
         ( ref = if ref.file != t"" || entry0.ref.file == t"" then ref else entry0.ref,
           kind = if entry0.kind.absent then kind else entry0.kind )
 
-    entries0 = entries0.define(key(ref), lambda(entry1))
+    val entry2: Entry = lambda(entry1)
+    entries0(_.put(key(ref), entry2))
 
   // Seeds one line of the run's SCHEDULE from a `TestScheduled` event (a listing pre-pass):
   // the test's real ref and kind are known before anything runs, so its table rows can
@@ -199,8 +210,10 @@ final class Model:
     update(ref, kind): entry => entry.copy(axes = axes)
 
   private def detail(ref: TestEvent.Ref, event: TestEvent): Unit =
-    val (_, existing) = details0(key(ref)).or((ref, Nil))
-    details0 = details0.define(key(ref), (ref, event :: existing))
+    val key: Text = this.key(ref)
+
+    details0: register =>
+      register(key) = (ref, event :: register.probe(key, Unset).lay(Nil)(_(1)))
 
   // A listing pre-pass has seeded the whole schedule: the total is known ahead of the results.
   def listed(): Unit = mutex { scheduled0 = true }
@@ -229,13 +242,13 @@ final class Model:
 
       case TestEvent.TestCompleted(ref, kind, coordinates, outcome, _, _) =>
         update(ref, kind): entry =>
-          entry.copy(completions = entry.completions + List((coordinates, outcome)))
+          entry.copy(completed = (coordinates, outcome) :: entry.completed)
 
       case event@TestEvent.BenchmarkRecorded(ref, _, _, _, _, _, _, _, _, _, _, _, _, _) =>
-        update(ref, t"bench"): entry => entry.copy(benches = entry.benches + List(event))
+        update(ref, t"bench"): entry => entry.copy(benched = event :: entry.benched)
 
       case event@TestEvent.StrainRecorded(ref, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) =>
-        update(ref, t"stress"): entry => entry.copy(strains = entry.strains + List(event))
+        update(ref, t"stress"): entry => entry.copy(strained = event :: entry.strained)
 
       case event@TestEvent.HotspotsRecorded(ref, _, _, _, _) =>
         update(ref, t"profile"): entry => entry.copy(hotspots = event)
@@ -280,22 +293,22 @@ final class Model:
       case Line.EntryLine(entry) => entry.ref.path
 
     // Each suite's arrival index, and the arrival index of the first entry beneath it, by
-    // path.
-    var own: Ledger[Text, Int] = Ledger()
-    var least: Ledger[Text, Int] = Ledger()
+    // path: each a table filled in place, in one pass over the lines.
+    val own: Map[Text, Int] = Map.build[Text, Int]: own =>
+      indexed.each: pair =>
+        pair(0)(0) match
+          case Line.SuiteLine(ref) => own.claim(qualify(pair(0)(1), ref.path), pair(1).n0)
+          case _                   => ()
 
-    indexed.each: pair =>
-      val scope: Text = pair(0)(1)
+    val least: Map[Text, Int] = Map.build[Text, Int]: least =>
+      indexed.each: pair =>
+        pair(0)(0) match
+          case Line.EntryLine(entry) =>
+            List.range(1, entry.ref.path.size).each: n =>
+              least.claim(qualify(pair(0)(1), entry.ref.path.keep(n)), pair(1).n0)
 
-      pair(0)(0) match
-        case Line.SuiteLine(ref) =>
-          val key = qualify(scope, ref.path)
-          if own(key).absent then own = own.define(key, pair(1).n0)
-
-        case Line.EntryLine(entry) =>
-          List.range(1, entry.ref.path.size).each: n =>
-            val ancestor = qualify(scope, entry.ref.path.keep(n))
-            if least(ancestor).absent then least = least.define(ancestor, pair(1).n0)
+          case _ =>
+            ()
 
     def rank(line: Line, scope: Text, index: Ordinal): Int = line match
       case Line.SuiteLine(ref) => least(qualify(scope, ref.path)).or(index.n0)
@@ -322,8 +335,10 @@ final class Model:
 
   // The line a token names now: a suite's current ref, or an entry's current state.
   private def resolve(token: Text): Optional[Line] =
-    if token.starts(t"s:") then suites0(token.skip(2)).let(Line.SuiteLine(_))
-    else entries0(token.skip(2)).let(Line.EntryLine(_))
+    val key: Text = token.skip(2)
+
+    if token.starts(t"s:") then suites0(_.probe(key, Unset)).let(Line.SuiteLine(_))
+    else entries0(_.probe(key, Unset)).let(Line.EntryLine(_))
 
   def state(): State = mutex:
     val tokens: List[Text] = ordered0.or:
@@ -344,7 +359,7 @@ final class Model:
         resolve(token).lay(Nil: List[Line])(List(_))
 
     val details: List[(TestEvent.Ref, List[TestEvent])] =
-      details0.to[List].map: (pair: (Text, (TestEvent.Ref, List[TestEvent]))) =>
-        (pair(1)(0), pair(1)(1).reverse)
+      details0(_.values).map: (pair: (TestEvent.Ref, List[TestEvent])) =>
+        (pair(0), pair(1).reverse)
 
     State(lines, details, active0.reverse, fatals0.reverse, completed0, nothing0, scheduled0)

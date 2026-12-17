@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import dysasymptotics.{linearEdit, linearSize}
+import dysasymptotics.linearSize
 import fontMetrics.averageFontMetric
 import probably.TestEvent
 import pyrocosm.Inline
@@ -354,8 +354,8 @@ object Charts:
 final class Charts:
   import Charts.*
 
-  @scala.caps.unsafe.untrackedCaptures
-  private var held: Ledger[Text, Held] = Ledger()
+  // What is held for each chart, written in place under the lock `refresh` takes.
+  private val held: Registry.Shared[Text, Held] = Registry.Shared()
 
   @scala.caps.unsafe.untrackedCaptures
   private var figures0: Ledger[Text, pyrocosm.Figure] = Ledger()
@@ -367,7 +367,8 @@ final class Charts:
     ( select: PartialFunction[Held, held] )
   :   Optional[held] =
 
-    held(key).let: held => if select.isDefinedAt(held) then select(held) else Unset
+    held(_.probe(key, Unset)).let: held =>
+      if select.isDefinedAt(held) then select(held) else Unset
 
   // A benchmark chart: bars are added, or their values revised, as records arrive; a change of
   // timebase (a chart's first record was quick, a later one slow) redraws with a new scale, and
@@ -400,7 +401,7 @@ final class Charts:
           if other.present then figure.redraw(drawing)
           Held.Bench(figure, chart, data, axes)
 
-      held = held.define(key, next)
+      held(_.put(key, next))
       next.figure
 
   // A stress chart: a point joins its test's curve at each concurrency step; a step beyond the
@@ -426,7 +427,7 @@ final class Charts:
           if other.present then figure.redraw(drawing)
           Held.Stress(figure, chart, curves)
 
-      held = held.define(key, next)
+      held(_.put(key, next))
       next.figure
 
   // Every measurement table of the run with data, charted, by key. Charts persist across
@@ -437,37 +438,42 @@ final class Charts:
   :   Ledger[Text, pyrocosm.Figure] =
 
     synchronized:
-      var figures1: Ledger[Text, pyrocosm.Figure] = Ledger()
+      // Written in place, in the order the tables stand in, and read once all are.
+      val figures1: Ledger[Text, pyrocosm.Figure] = Ledger.build: figures =>
+        def record(key: Text, figure: Optional[pyrocosm.Figure]): Unit =
+          figure.let: figure => figures(key) = figure
 
-      def record(key: Text, figure: Optional[pyrocosm.Figure]): Unit =
-        figure.let: figure => figures1 = figures1.define(key, figure)
+        Documenting.measurements(state).each: (suite, kind, members) =>
+          val suiteName: Text = suite.let(_.name).or(t"")
 
-      Documenting.measurements(state).each: (suite, kind, members) =>
-        val suiteName: Text = suite.let(_.name).or(t"")
+          kind match
+            case t"bench" =>
+              val plainKey: Text = key(suite, kind, t"plain")
+              val caption =
+                t"Mean time of each benchmark in $suiteName, with its confidence interval"
 
-        kind match
-          case t"bench" =>
-            val plainKey: Text = key(suite, kind, t"plain")
-            val caption = t"Mean time of each benchmark in $suiteName, with its confidence interval"
-            record(plainKey, bench(plainKey, plain(members), Inline.text(caption)))
+              record(plainKey, bench(plainKey, plain(members), Inline.text(caption)))
 
-            members.filter(!Documenting.axesOf(_).nil).each: entry =>
-              val declared: List[Text] = Documenting.axesOf(entry)
-              val axes: Text = declared.join(t" and ")
-              val layout: List[Text] = rotations.arrange(entry.ref.id, declared)
+              members.filter(!Documenting.axesOf(_).nil).each: entry =>
+                val declared: List[Text] = Documenting.axesOf(entry)
+                val axes: Text = declared.join(t" and ")
+                val layout: List[Text] = rotations.arrange(entry.ref.id, declared)
 
-              val axialKey: Text = key(suite, kind, entry.ref.id)
-              val caption = t"Mean time of ${entry.ref.name} by $axes, with its confidence interval"
-              val data: BarData = axial(entry, rotations)
-              record(axialKey, bench(axialKey, data, Inline.text(caption), layout))
+                val axialKey: Text = key(suite, kind, entry.ref.id)
 
-          case t"stress" =>
-            val stressKey: Text = key(suite, kind, t"stress")
-            val caption = t"Throughput of each stress test in $suiteName against concurrency"
-            record(stressKey, stress(stressKey, curves(members), Inline.text(caption)))
+                val caption =
+                  t"Mean time of ${entry.ref.name} by $axes, with its confidence interval"
 
-          case _ =>
-            ()
+                val data: BarData = axial(entry, rotations)
+                record(axialKey, bench(axialKey, data, Inline.text(caption), layout))
+
+            case t"stress" =>
+              val stressKey: Text = key(suite, kind, t"stress")
+              val caption = t"Throughput of each stress test in $suiteName against concurrency"
+              record(stressKey, stress(stressKey, curves(members), Inline.text(caption)))
+
+            case _ =>
+              ()
 
       figures0 = figures1
       figures1

@@ -34,7 +34,6 @@ package fume
 
 import soundness.*
 
-import dysasymptotics.linearAccess
 
 // Numeric formatting shared by fume's renderers: one implementation decides digits and
 // units; the renderers decide only colour and styling. A port of probably's `Format`, plus
@@ -82,7 +81,8 @@ object Figures:
   // The left-aligned eighth-block characters, indexed by the eighths of a cell they fill:
   // index 0 is empty, and a whole cell is `█` rather than an eighth index. Shared by every
   // bar fume draws — the progress line, the histograms and the load gate.
-  val partials: List[Text] = List(t"", t"▏", t"▎", t"▍", t"▌", t"▋", t"▊", t"▉")
+  // Read by index, as `sparkBlocks` is: a sequence, which is indexed where it stands.
+  val partials: Sequence[Text] = Sequence(t"", t"▏", t"▎", t"▍", t"▌", t"▋", t"▊", t"▉")
 
   // A histogram bar of `samples` scaled against `max` over a 40-cell span: full blocks
   // with a final fractional character from the eighth-block sequence. Any nonzero count
@@ -91,7 +91,8 @@ object Figures:
     val eighths = (if max == 0L then 0L else samples*320L/max).max(if samples > 0L then 1L else 0L)
     t"█"*(eighths/8L).toInt + partials((eighths%8L).toInt.z).or(t"")
 
-  val sparkBlocks: List[Text] = List(t"▁", t"▂", t"▃", t"▄", t"▅", t"▆", t"▇", t"█")
+  val sparkBlocks: Sequence[Text] =
+    Sequence(t"▁", t"▂", t"▃", t"▄", t"▅", t"▆", t"▇", t"█")
 
   def abbreviate(text: Text, max: Int = 800): Text =
     if text.length <= max then text else t"${text.keep(max)}…"
@@ -104,13 +105,13 @@ object Figures:
       if df <= 4 then 0 else if df <= 9 then 1 else if df <= 19 then 2
       else if df <= 29 then 3 else 4
 
-    val table: List[List[Double]] =
-      List
-        ( List(0.941, 1.190, 1.533, 2.132, 2.333, 2.601, 2.999, 3.747),
-          List(0.883, 1.100, 1.383, 1.833, 1.973, 2.167, 2.398, 2.821),
-          List(0.861, 1.066, 1.328, 1.729, 1.850, 2.012, 2.205, 2.539),
-          List(0.854, 1.055, 1.311, 1.699, 1.815, 1.967, 2.150, 2.462),
-          List(0.842, 1.036, 1.282, 1.645, 1.751, 1.881, 2.054, 2.326) )
+    val table: Sequence[Sequence[Double]] =
+      Sequence
+        ( Sequence(0.941, 1.190, 1.533, 2.132, 2.333, 2.601, 2.999, 3.747),
+          Sequence(0.883, 1.100, 1.383, 1.833, 1.973, 2.167, 2.398, 2.821),
+          Sequence(0.861, 1.066, 1.328, 1.729, 1.850, 2.012, 2.205, 2.539),
+          Sequence(0.854, 1.055, 1.311, 1.699, 1.815, 1.967, 2.150, 2.462),
+          Sequence(0.842, 1.036, 1.282, 1.645, 1.751, 1.881, 2.054, 2.326) )
 
     val index: Int = percentile match
       case 80 => 0
