@@ -36,7 +36,7 @@ import scala.unsafeExceptions.canThrowAny
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 import errorDiagnostics.emptyDiagnostics
 
 // What the daemon tells the MCP server: the implementation of its `Answers`, from the journal,

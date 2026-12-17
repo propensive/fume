@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearAccess
+import dysasymptotics.linearAccess
 
 // Numeric formatting shared by fume's renderers: one implementation decides digits and
 // units; the renderers decide only colour and styling. A port of probably's `Format`, plus

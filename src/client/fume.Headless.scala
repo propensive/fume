@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 import environments.javaBaseEnvironment
 import probates.cancelProbate
 import pyrocosm.Machine

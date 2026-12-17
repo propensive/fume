@@ -36,7 +36,7 @@ import scala.math
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 import probably.TestEvent
 import sortingAlgorithms.timsort
 

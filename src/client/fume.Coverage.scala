@@ -36,7 +36,7 @@ import scala.collection.mutable as scm
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 import systems.javaBaseSystem
 import textMetrics.uniformMetric
 

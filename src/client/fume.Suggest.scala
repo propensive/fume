@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.linearSize
 import probably.TestEvent
 
 // Tab-completion for selection terms, as PURE logic over the classpath's cached index and

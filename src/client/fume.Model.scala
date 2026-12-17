@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.{linearEdit, linearSize}
 import probably.TestEvent
 
 // The accumulated state of a run's event streams — every suite of the run folds into the one

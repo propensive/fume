@@ -36,7 +36,7 @@ import soundness.*
 
 import charsets.utf8Charset
 import codepages.utf8Codepage
-import denominative.dysasymptotics.linearAccess
+import dysasymptotics.{linearAccess, linearEdit}
 import textSanitizers.skipSanitizer
 
 // The static files the dashboard serves beyond pyrocosm's own: the invokers' icons, read from

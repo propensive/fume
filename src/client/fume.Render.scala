@@ -35,7 +35,7 @@ package fume
 import soundness.*
 
 import columnAttenuation.ignoreAttenuation
-import denominative.dysasymptotics.{linearAccess, linearSize}
+import dysasymptotics.{linearAccess, linearSize}
 import fume.Figures.measurable
 import probably.TestEvent
 

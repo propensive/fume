@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import denominative.dysasymptotics.linearSize
+import dysasymptotics.{linearEdit, linearSize}
 
 // Every operand of a REPEATABLE flag (`--tag a --tag b`), where the `Text` topic reads only
 // the first occurrence's.
