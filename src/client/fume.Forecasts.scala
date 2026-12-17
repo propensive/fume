@@ -37,7 +37,6 @@ import soundness.*
 import alphabets.hexLowerCase
 import charsets.utf8Charset
 import codepages.utf8Codepage
-import dysasymptotics.linearEdit
 import filesystemBackends.javaBaseFilesystem
 import logging.silentLogging
 import providers.javaBaseProvider
@@ -99,11 +98,18 @@ object Forecasts:
   private def line(entry: (Text, Observation)): Text =
     t"${entry(0)}\t${entry(1).tests}\t${millis(entry(1).time)}"
 
-  private def learn(entries: Map[Text, Observation], run: RunRecord.Suite)
+  // The forecast with what a run's suites have taught it: one copy of the entries, which
+  // every suite with totals is then written to in place.
+  private def learn(entries: Map[Text, Observation], suites: List[RunRecord.Suite])
   :   Map[Text, Observation] =
 
-    run.totals.lay(entries): totals =>
-      entries.define(run.suite, Observation(totals.total, run.duration))
+    val registry: Registry[Text, Observation]^ = Map.thaw(entries)
+
+    suites.each: run =>
+      run.totals.let: totals =>
+        registry(run.suite) = Observation(totals.total, run.duration)
+
+    Map.freeze(registry)
 
   // Records a run's suites over the existing forecast; a suite without totals (a legacy or
   // forked run) teaches nothing, and a directory that could not be written is left as it is.
@@ -113,7 +119,7 @@ object Forecasts:
     directory.let: directory =>
       if suites.exists(_.totals.present) then
         val path = file(directory, classpath)
-        val entries: Map[Text, Observation] = suites.fold(read(path))(learn)
+        val entries: Map[Text, Observation] = learn(read(path), suites)
         val content: Text = entries.to[List].map(line).join(t"\n") + t"\n"
 
         safely:

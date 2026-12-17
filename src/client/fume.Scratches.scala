@@ -34,7 +34,6 @@ package fume
 
 import soundness.*
 
-import dysasymptotics.linearEdit
 import filesystemBackends.javaBaseFilesystem
 import systems.javaBaseSystem
 import temporaryDirectories.systemTemporaryDirectory
@@ -67,5 +66,8 @@ object Scratches:
     def variable(name: Text): Optional[Text] =
       if name == t"TMPDIR" then directory else outer.variable(name)
 
+    // One edit of a map which is somebody else's value, made once for each forked suite: the
+    // copy is the cost of it.
     override def entries: Optional[Map[Text, Text]] =
+      import dysasymptotics.linearEdit
       outer.entries.let(_.define(t"TMPDIR", directory))

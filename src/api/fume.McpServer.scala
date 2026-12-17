@@ -37,7 +37,6 @@ import java.util.concurrent as juc
 import soundness.*
 
 import codepages.utf8Codepage
-import dysasymptotics.linearAccess
 import errorDiagnostics.emptyDiagnostics
 import formatting.indentedJsonFormatting
 import internetAccess.online
@@ -213,7 +212,7 @@ object McpServer extends Mcp.Server():
   // Answers a request for `/mcp`, and nothing else: the dashboard chains this after its own
   // assets, and the `mcp` service serves it alone.
   def respond(request: Http.Request)(using Monitor, Probate): Optional[Http.Response] =
-    val path: Text = request.target.cut(t"?").at(Prim).or(t"/")
+    val path: Text = request.target.cut(t"?").head
 
     if path != t"/mcp" then Unset else
       given Http.Request = request

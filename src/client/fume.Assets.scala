@@ -36,7 +36,6 @@ import soundness.*
 
 import charsets.utf8Charset
 import codepages.utf8Codepage
-import dysasymptotics.{linearAccess, linearEdit}
 import textSanitizers.skipSanitizer
 
 // The static files the dashboard serves beyond pyrocosm's own: the invokers' icons, read from
@@ -47,8 +46,7 @@ object Assets:
   private val mutex: Mutex = Mutex()
 
   // The icons read so far, by basename.
-  @scala.caps.unsafe.untrackedCaptures
-  private var icons: Map[Text, Text] = Map()
+  private val icons: Registry.Shared[Text, Text] = Registry.Shared()
 
   // The path an invoker's icon is served at.
   def location(icon: Text): Text = t"/fume/$icon.svg"
@@ -65,15 +63,15 @@ object Assets:
   def asset(path: Text): Optional[Text] =
     Invoker.all.seek(_.icon.let(location(_)) == path).let(_.icon).let: icon =>
       mutex:
-        icons(icon).or:
+        icons(_.probe(icon, Unset)).or:
           read(t"/fume/$icon.svg").let: svg =>
-            icons = icons.define(icon, svg)
+            icons(_.put(icon, svg))
             svg
 
   // The fallback for pyrocosm's `WebFrontend`: an icon's SVG, or `Unset` for it to answer 404.
   // A method, not a function value, so that `Assets` holds no capability.
   def serve(request: Http.Request): Optional[Http.Response] =
-    val path: Text = request.target.cut(t"?").at(Prim).or(t"/")
+    val path: Text = request.target.cut(t"?").head
 
     asset(path).let: svg =>
       Http.Ok(List(Http.Header(t"content-type", t"image/svg+xml")), Http.Body.Fixed(svg.in[Data]))

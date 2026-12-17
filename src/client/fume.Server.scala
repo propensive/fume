@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import dysasymptotics.{linearEdit, linearSize}
+import dysasymptotics.linearSize
 import pyrocosm.Machine
 import pyrocosm.WebService
 import pyrocosm.{Action, Activity, Block, Event, Hints, Inline, Interface, Panel, Tone, Tool, hints}
@@ -73,37 +73,33 @@ object Server:
 
   // The services this daemon is serving, by name — `dashboard`, `listener`, `mcp` — and port,
   // for the MCP server's `processes`.
-  @scala.caps.unsafe.untrackedCaptures
-  private var services0: Map[Text, Int] = Map()
+  private val services0: Registry.Shared[Text, Int] = Registry.Shared()
 
   // Both registries are amended by the runs' threads and read by the dashboard's, so every
-  // access is mutex-guarded, as the journal's are.
+  // access is mutex-guarded, as the journal's are: each is written in place, and the mutex is
+  // what makes two of them change together.
   private val mutex: Mutex = Mutex()
 
-  @scala.caps.unsafe.untrackedCaptures
-  private var boards: Map[Text, fume.Board] = Map()
+  private val boards: Registry.Shared[Text, fume.Board] = Registry.Shared()
 
-  @scala.caps.unsafe.untrackedCaptures
-  private var finished: Map[Text, List[Finished]] = Map()
+  // A run's finished suites, the newest first: `done` gives them in the order they finished.
+  private val finished: Registry.Shared[Text, List[Finished]] = Registry.Shared()
 
   // Every run in flight registers its model, whether or not anyone is watching a board, so
   // the MCP server can answer for it live; and the pid of the JVM a forked suite runs in.
-  @scala.caps.unsafe.untrackedCaptures
-  private var models: Map[Text, Model] = Map()
-
-  @scala.caps.unsafe.untrackedCaptures
-  private var forks: Map[Text, Long] = Map()
+  private val models: Registry.Shared[Text, Model] = Registry.Shared()
+  private val forks: Registry.Shared[Text, Long] = Registry.Shared()
 
   def serving: Boolean = serving0()
   def serving_=(value: Boolean): Unit = serving0() = value
 
   def announce(service: Text, port: Int): Unit = mutex:
-    services0 = services0.define(service, port)
+    services0(_.put(service, port))
 
-  def withdraw(service: Text): Unit = mutex { services0 = services0.omit(service) }
-  def services: List[(Text, Int)] = mutex(services0.to[List])
+  def withdraw(service: Text): Unit = mutex { services0(_.discard(service)) }
+  def services: List[(Text, Int)] = mutex(services0(_.snapshot())).to[List]
 
-  def attach(run: Text, board: fume.Board): Unit = mutex { boards = boards.define(run, board) }
+  def attach(run: Text, board: fume.Board): Unit = mutex { boards(_.put(run, board)) }
 
   // A suite of the run has finished: its board's last report is kept for the dashboard, and
   // the board with it if the report has anything to turn.
@@ -115,8 +111,8 @@ object Server:
   def forgo(run: Text, suite: Text): Unit = finish(run, Finished(suite, Nil, Unset, Nil))
 
   private def finish(run: Text, report: Finished): Unit = mutex:
-    boards = boards.omit(run)
-    finished = finished.define(run, finished(run).or(Nil) + List(report))
+    boards(_.discard(run))
+    finished { reports => reports(run) = report :: reports.probe(run, Unset).or(Nil) }
 
   // A press of a test's turning button in a run's report: the test is turned, and the report
   // — the board's next paint while the run is in flight, a finished suite's blocks after —
@@ -129,20 +125,20 @@ object Server:
 
     live || done(run).exists(_.turn(action))
 
-  def board(run: Text): Optional[fume.Board] = mutex(boards(run))
-  def done(run: Text): List[Finished] = mutex(finished(run).or(Nil))
+  def board(run: Text): Optional[fume.Board] = mutex(boards(_.probe(run, Unset)))
+  def done(run: Text): List[Finished] = mutex(finished(_.probe(run, Unset))).or(Nil).reverse
 
-  def open(run: Text, model: Model): Unit = mutex { models = models.define(run, model) }
-  def close(run: Text): Unit = mutex { models = models.omit(run); forks = forks.omit(run) }
-  def model(run: Text): Optional[Model] = mutex(models(run))
+  def open(run: Text, model: Model): Unit = mutex { models(_.put(run, model)) }
+  def close(run: Text): Unit = mutex { models(_.discard(run)); forks(_.discard(run)) }
+  def model(run: Text): Optional[Model] = mutex(models(_.probe(run, Unset)))
 
-  def fork(run: Text, pid: Long): Unit = mutex { forks = forks.define(run, pid) }
-  def unfork(run: Text): Unit = mutex { forks = forks.omit(run) }
-  def forked(run: Text): Optional[Long] = mutex(forks(run))
+  def fork(run: Text, pid: Long): Unit = mutex { forks(_.put(run, pid)) }
+  def unfork(run: Text): Unit = mutex { forks(_.discard(run)) }
+  def forked(run: Text): Optional[Long] = mutex(forks(_.probe(run, Unset)))
 
   def forget(run: Text): Unit = mutex:
-    boards = boards.omit(run)
-    finished = finished.omit(run)
+    boards(_.discard(run))
+    finished(_.discard(run))
 
 // The dashboard as the web front-end `Tool` serves from the daemon: launched once, for as long
 // as the daemon lives, when a config says `serve`, and stopped by `fume quit`. It is served
@@ -238,8 +234,7 @@ final class Dashboard():
   private val mutex: Mutex = Mutex()
 
   // The action selecting each run, by run id, made as the run first appears.
-  @scala.caps.unsafe.untrackedCaptures
-  private var actions: Map[Text, Action] = Map()
+  private val actions: Registry.Shared[Text, Action] = Registry.Shared()
 
   @scala.caps.unsafe.untrackedCaptures
   @volatile
@@ -267,16 +262,14 @@ final class Dashboard():
   val content: pyrocosm.Live[List[Block]] = pyrocosm.Live(List(Block.paragraph(t"Select a run.")))
 
   private def action(run: Text): Action = mutex:
-    actions(run).or:
-      val action = Action(t"run-$run")
-      actions = actions.define(run, action)
-      action
+    actions(_.establish(run)(Action(t"run-$run")))
 
   // A press is of a run in the list, which selects it, or of the button beside a test over
   // several axes in the report being shown, which turns that test in that run (`Rotations`).
   def handle(event: Event): Unit = event match
     case Event.Pressed(action) =>
-      val found: Optional[Text] = mutex(actions.to[List]).seek(_(1) == action).let(_(0))
+      val known: List[(Text, Action)] = mutex(actions(_.snapshot())).to[List]
+      val found: Optional[Text] = known.seek(_(1) == action).let(_(0))
 
       found.or(selected.let { run => if Server.turn(run, action) then run else Unset }).let: run =>
         selected = run

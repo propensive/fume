@@ -34,7 +34,7 @@ package fume
 
 import soundness.*
 
-import dysasymptotics.{linearEdit, linearSize}
+import dysasymptotics.linearSize
 import probably.TestEvent
 
 // The STATIC index of tests: what the beneficence compiler plugin records, from the typed
@@ -99,21 +99,24 @@ object Index:
   // say, so it is taken for derived — and only the test itself has an id.
   def unindexed(scheduled: Suites.Scheduled): Test =
     val ref: TestEvent.Ref = scheduled.ref
-    val leaf: Link = Link(ref.name, ref.moniker, ref.id)
 
-    val above: List[Link] = ref.path.reverse match
-      case _ :: outer => outer.reverse match
-        case suite :: groups =>
-          Link(suite, suite, t"", derived = true) :: groups.map: group => Link(group, Unset, t"")
+    val links: List[Link] = List.build[Link]: links =>
+      ref.path.reverse match
+        case _ :: outer => outer.reverse match
+          case suite :: groups =>
+            links.add(Link(suite, suite, t"", derived = true))
+            groups.each: group => links.add(Link(group, Unset, t""))
+
+          case _ =>
+            ()
 
         case _ =>
-          Nil
+          ()
 
-      case _ =>
-        Nil
+      links.add(Link(ref.name, ref.moniker, ref.id))
 
     val spread: Boolean = !scheduled.axes.nil
-    Test(above :+ leaf, scheduled.kind, scheduled.tags, spread, false, ref.file, ref.line)
+    Test(links, scheduled.kind, scheduled.tags, spread, false, ref.file, ref.line)
 
   // A name as the index holds it, with whether any part of it was a hole.
   private[fume] case class Name(text: Text, dynamic: Boolean)
