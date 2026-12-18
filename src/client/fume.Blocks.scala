@@ -490,12 +490,15 @@ object Blocks:
       figures:  Ledger[Text, pyrocosm.Figure] = Ledger(),
       memo:     RowMemo                       = RowMemo(),
       rotator:  Optional[Rotator]             = Unset )
-  :   List[Block] =
+  :   Sequence[Block] =
 
-    live(state, memo).lay(Nil: List[Block])(List(_)) +
-      document.groups.map(group(_, figures, rotator)) + failures(document)
+    val blocks: List[Block] =
+      live(state, memo).lay(Nil: List[Block])(List(_)) +
+        document.groups.map(group(_, figures, rotator)) + failures(document)
 
-  def board(state: Model.State): List[Block] = board(state, Documenting.document(state))
+    blocks.to[Sequence]
+
+  def board(state: Model.State): Sequence[Block] = board(state, Documenting.document(state))
 
   // The finished report's blocks: the results table and the groups.
   def document

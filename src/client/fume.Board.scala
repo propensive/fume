@@ -44,11 +44,11 @@ import pyrocosm.{Activity, Block, Hints, Inline, Interface, Panel, hints}
 final class Board(model: Model, val title: Text, progress0: Optional[Progress] = Unset):
   private val dirty: Atomic[Boolean] = Atomic(true)
 
-  val results: pyrocosm.Live[List[Block]] = pyrocosm.Live(Nil)
+  val results: pyrocosm.Live[Sequence[Block]] = pyrocosm.Live(Sequence())
 
   // The results again, with the dashboard's charts above their tables: for the web alone,
   // since it is not a panel of this interface, so the terminal never draws them.
-  val webResults: pyrocosm.Live[List[Block]] = pyrocosm.Live(Nil)
+  val webResults: pyrocosm.Live[Sequence[Block]] = pyrocosm.Live(Sequence())
   private val charts: Charts = Charts()
   private val memo: Blocks.RowMemo = Blocks.RowMemo()
 
@@ -81,7 +81,7 @@ final class Board(model: Model, val title: Text, progress0: Optional[Progress] =
 
       webResults() = Blocks.board(state, turned, figures, memo, rotator)
 
-    interface.activities() = List(Blocks.progress(state, progress0))
+    interface.activities() = Sequence(Blocks.progress(state, progress0))
 
   // Turns the test `action` is the button of, if it is one of this board's; the results are
   // the same until they are next painted, or reported.

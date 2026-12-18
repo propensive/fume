@@ -241,7 +241,7 @@ final class Dashboard():
   private var selected: Optional[Text] = Unset
 
   @scala.caps.unsafe.untrackedCaptures
-  private var lastRuns: List[Block] = Nil
+  private var lastRuns: Sequence[Block] = Sequence()
 
   @scala.caps.unsafe.untrackedCaptures
   private var lastLive: AnyRef | Null = null
@@ -258,8 +258,10 @@ final class Dashboard():
   @scala.caps.unsafe.untrackedCaptures
   private var lastActivities: List[Activity] = Nil
 
-  val runs: pyrocosm.Live[List[Block]] = pyrocosm.Live(List(Block.paragraph(t"No runs yet.")))
-  val content: pyrocosm.Live[List[Block]] = pyrocosm.Live(List(Block.paragraph(t"Select a run.")))
+  val runs: pyrocosm.Live[Sequence[Block]] =
+    pyrocosm.Live(Sequence(Block.paragraph(t"No runs yet.")))
+  val content: pyrocosm.Live[Sequence[Block]] =
+    pyrocosm.Live(Sequence(Block.paragraph(t"Select a run.")))
 
   private def action(run: Text): Action = mutex:
     actions(_.establish(run)(Action(t"run-$run")))
@@ -331,9 +333,9 @@ final class Dashboard():
 
     val items: List[Block.Item] = (active + completed).map(runItem)
 
-    val listing: List[Block] =
-      if items.nil then List(Block.paragraph(t"No runs yet."))
-      else List(Block.Listing(false, items))
+    val listing: Sequence[Block] =
+      if items.nil then Sequence(Block.paragraph(t"No runs yet."))
+      else Sequence(Block.Listing(false, items))
 
     if listing != lastRuns then
       lastRuns = listing
@@ -344,7 +346,7 @@ final class Dashboard():
 
     if activities != lastActivities then
       lastActivities = activities
-      interface.activities() = activities
+      interface.activities() = activities.to[Sequence]
 
     selected.let: run =>
       val board = Server.board(run)
@@ -373,7 +375,7 @@ final class Dashboard():
           Block.Heading(2, Inline.text(entry.suite)) :: entry.blocks
 
         val current: List[Block] = board.lay(Nil: List[Block]): board =>
-          Block.Heading(2, Inline.text(board.title)) :: board.webResults()
+          Block.Heading(2, Inline.text(board.title)) :: board.webResults().to[List]
 
         // A finished run's report opens with its outcome and totals; a run in flight has its
         // card in the masthead instead.
@@ -397,7 +399,9 @@ final class Dashboard():
             List(Block.Paragraph(outcome :: totals))
 
         val all = summary + past + current
-        content() = if all.nil then List(Block.paragraph(t"Nothing recorded yet.")) else all
+        content() =
+          if all.nil then Sequence(Block.paragraph(t"Nothing recorded yet."))
+          else all.to[Sequence]
 
   val interface: Interface =
     Interface
