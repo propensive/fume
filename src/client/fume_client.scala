@@ -1704,7 +1704,7 @@ private object Executor:
       Executor(reached, describe(advert))
 
     val swarmed: List[Executor] =
-      swarm.let(_.nodes()).or(Nil).filter(listening(_)).map(advertised(_))
+      swarm.let(_.nodes().to[List]).or(Nil).filter(listening(_)).map(advertised(_))
 
     val names: List[Text] = swarmed.map(_.machine.name)
 

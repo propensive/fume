@@ -899,8 +899,8 @@ object Tests extends Suite(m"Fume tests"):
         val state = model.state()
         val document = Documenting.document(state)
 
-        ( kinds(Blocks.board(state, document, charts.refresh(state))),
-          kinds(Blocks.board(state, document)) )
+        ( kinds(Blocks.board(state, document, charts.refresh(state)).to[List]),
+          kinds(Blocks.board(state, document).to[List]) )
 
       . assert:
           _ ==
@@ -1043,8 +1043,9 @@ object Tests extends Suite(m"Fume tests"):
         val state = mixedModel().state()
         val document = Documenting.document(state)
         val rotator = Rotator()
-        val shown: List[pyrocosm.Action] = buttons(Blocks.board(state, document, rotator = rotator))
-        (shown == List(rotator.action(testA1.id)), buttons(Blocks.board(state, document)))
+        val turnable: List[Block] = Blocks.board(state, document, rotator = rotator).to[List]
+        val shown: List[pyrocosm.Action] = buttons(turnable)
+        (shown == List(rotator.action(testA1.id)), buttons(Blocks.board(state, document).to[List]))
 
       . assert(_ == (true, Nil))
 
@@ -1079,11 +1080,11 @@ object Tests extends Suite(m"Fume tests"):
         val board = fume.Board(gridModel(), t"A")
         Server.attach(run, board)
         board.refresh(force = true)
-        val declared: List[Text] = leading(board.webResults())
-        val button: Optional[pyrocosm.Action] = buttons(board.webResults()).head
+        val declared: List[Text] = leading(board.webResults().to[List])
+        val button: Optional[pyrocosm.Action] = buttons(board.webResults().to[List]).head
         val pressed: Optional[Boolean] = button.let(Server.turn(run, _))
-        val live: List[Text] = leading(board.webResults())
-        val terminal: List[Text] = leading(board.results())
+        val live: List[Text] = leading(board.webResults().to[List])
+        val terminal: List[Text] = leading(board.results().to[List])
         Server.detach(run, t"A", board, Nil)
         val kept: List[Text] = Server.done(run).bind(reported(_))
         val again: Optional[Boolean] = button.let(Server.turn(run, _))
