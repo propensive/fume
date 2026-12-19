@@ -37,7 +37,8 @@ import soundness.*
 import dysasymptotics.linearSize
 import pyrocosm.Machine
 import pyrocosm.WebService
-import pyrocosm.{Action, Activity, Block, Event, Hints, Inline, Interface, Panel, Tone, Tool, hints}
+import pyrocosm.{Action, Activity, Audience, Block, Event, Hints, Inline, Interface, Panel, Tone}
+import pyrocosm.{Tool, hints}
 
 // The runs the daemon has seen, for the web front-end: the board of every suite in flight,
 // and the final blocks of every suite that has finished, kept for the runs the journal
@@ -175,29 +176,70 @@ object Dashboard:
   // agent or an MCP client, with its icon, or the machine whose fume sent it here; and the
   // machine it ran on, when that is not `host`, this one. What a record holds besides — the
   // launching client's process id, the classpath, the selection — is the report's to show.
-  def note(record: RunRecord, when: Text, host: Text): List[Inline] =
+  // Fume's own words in it are said in the reader's language (`locale`).
+  def note
+    ( record: RunRecord,
+      when:   Text,
+      host:   Text,
+      locale: Locale[Phrases.Spoken] = Phrases.english )
+  :   List[Inline] =
+
+    given Locale[Phrases.Spoken] = locale
     def count(number: Int): Text = Figures.grouped(number)
 
-    val result: Text = record.totals.lay(record.outcome.or(t"running")): totals =>
+    val result: Text = record.totals.lay(outcome(record.outcome, locale)): totals =>
       val failed: Int = totals.failed + totals.aspireFailed
 
-      if failed == 0 then t"${count(totals.total)} passed"
-      else t"${count(failed)} of ${count(totals.total)} failed"
+      if failed == 0 then Phrases.passedCount(count(totals.total))()
+      else Phrases.failedOf(count(failed), count(totals.total))()
 
     val invoker: Invoker = Invoker.of(record.invoker)
 
     val launcher: List[List[Inline]] = invoker match
       case Invoker.Human  => Nil
-      case Invoker.Remote => List(Inline.text(t"for ${record.client}"))
+      case Invoker.Remote => List(Inline.text(Phrases.forClient(record.client)()))
       case Invoker.Mcp    => List(agent(invoker, t"MCP"))
       case _              => List(agent(invoker, invoker.name))
 
     val machine: List[List[Inline]] =
       if record.machine == host || record.machine == t"" then Nil
-      else List(Inline.text(t"on ${record.machine}"))
+      else List(Inline.text(Phrases.onMachine(record.machine)()))
 
     val rest: List[List[Inline]] = List(Inline.text(result)) + launcher + machine
     Inline.text(when) + rest.bind: part => Inline.Textual(t" · ") :: part
+
+  // The word for how a run stands: one of the outcomes a record knows, in the reader's
+  // language, or whatever else a record says, as it says it; `running`, while it says nothing.
+  def outcome(recorded: Optional[Text], locale: Locale[Phrases.Spoken] = Phrases.english): Text =
+    given Locale[Phrases.Spoken] = locale
+
+    recorded.lay(Phrases.running()):
+      case RunRecord.passed => Phrases.passed()
+      case RunRecord.failed => Phrases.failed()
+      case t"aborted"       => Phrases.aborted()
+      case other            => other
+
+  // A finished run's totals, as a sentence of the reader's language around the two figures,
+  // each of which is a numeral where it stands in the sentence.
+  def tally(passed: Int, failed: Int, locale: Locale[Phrases.Spoken] = Phrases.english)
+  :   List[Inline] =
+
+    given Locale[Phrases.Spoken] = locale
+    val first: Text = t"\u0001"
+    val second: Text = t"\u0002"
+
+    def numerals(text: Text, mark: Text, figure: Int)(rest: Text => List[Inline]): List[Inline] =
+      text.cut(mark) match
+        case List(before, after) =>
+          rest(before) + List(Inline.Numeral(figure.toDouble, 0)) + rest(after)
+
+        case _ =>
+          rest(text)
+
+    def plain(text: Text): List[Inline] = if text == t"" then Nil else List(Inline.Textual(text))
+
+    numerals(Phrases.tally(first, second)(), first, passed): (part: Text) =>
+      numerals(part, second, failed)(plain)
 
   // An agent or a protocol in a note: its icon, served by `Assets`, and its name, which is
   // all the icon would say, so it has no description of its own.
@@ -210,9 +252,14 @@ object Dashboard:
   // the interactive `fume serve` loop rebuilds it. The MCP server answers `/mcp` on the
   // dashboard's port too, so one address serves both.
   val web: Tool.Web =
-    val service: Tool.Web = WebService(fallback = Answering.fallback): () =>
-      val dashboard = Dashboard()
-      WebService.Session(dashboard.interface, dashboard.handle, () => dashboard.refresh())
+    // Each tab's dashboard is built for whoever opened it, and says Fume's own words in the
+    // first of their languages it has.
+    val service: Tool.Web = WebService.attending(fallback = Answering.fallback):
+      (audience: Audience) =>
+        val dashboard =
+          Dashboard(Phrases.locale(pyrocosm.Tongue.choose(audience.languages, Phrases.spoken)))
+
+        WebService.Session(dashboard.interface, dashboard.handle, () => dashboard.refresh())
 
     new Tool.Web:
       def port: Int = 0
@@ -229,8 +276,12 @@ object Dashboard:
 
 // The dashboard: the journal's runs to choose from, and the chosen run's report, live while it
 // runs. Rebuilt from the journal and the registry a few times a second; each cell is assigned
-// only when its content has changed, so a quiet dashboard sends nothing.
-final class Dashboard():
+// only when its content has changed, so a quiet dashboard sends nothing. Its own words — the
+// list of runs, how each stands, when it started, the panels' empty states — are said in its
+// reader's language (`locale`); a run's report is the board's, laid out once for every reader
+// and for the terminal, and is not.
+final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
+  private given Locale[Phrases.Spoken] = locale
   private val mutex: Mutex = Mutex()
 
   // The action selecting each run, by run id, made as the run first appears.
@@ -259,9 +310,10 @@ final class Dashboard():
   private var lastActivities: List[Activity] = Nil
 
   val runs: pyrocosm.Live[Sequence[Block]] =
-    pyrocosm.Live(Sequence(Block.paragraph(t"No runs yet.")))
+    pyrocosm.Live(Sequence(Block.paragraph(Phrases.noRuns())))
+
   val content: pyrocosm.Live[Sequence[Block]] =
-    pyrocosm.Live(Sequence(Block.paragraph(t"Select a run.")))
+    pyrocosm.Live(Sequence(Block.paragraph(Phrases.selectRun())))
 
   private def action(run: Text): Action = mutex:
     actions(_.establish(run)(Action(t"run-$run")))
@@ -286,9 +338,9 @@ final class Dashboard():
   private def when(started: Instant over Unix): Text =
     val minutes: Long = ((now() - started).value/60.0).toLong
 
-    if minutes < 1L then t"just now"
-    else if minutes == 1L then t"1 minute ago"
-    else if minutes < 60L then t"${minutes.toString} minutes ago"
+    if minutes < 1L then Phrases.justNow()
+    else if minutes == 1L then Phrases.minuteAgo()
+    else if minutes < 60L then Phrases.minutesAgo(minutes.toString.tt)()
     else
       import calendars.gregorianCalendar
       import timeFormats.railwayTimeFormat
@@ -305,7 +357,7 @@ final class Dashboard():
     val status: pyrocosm.Status = board.let(_.status).or(pyrocosm.Status.Reckoning(0L, Unset))
 
     val state: List[Inline] =
-      board.lay(Inline.text(t"starting")): activity =>
+      board.lay(Inline.text(Phrases.starting())): activity =>
         activity.title + List(Inline.Textual(t" · ")) + activity.state
 
     val destination: Inline.Destination = Inline.Destination.Internal(action(run.id))
@@ -314,7 +366,7 @@ final class Dashboard():
   private def runItem(run: Journal.Run): Block.Item =
     val title: List[Inline] = Dashboard.title(run.record, selected == run.id)
     val host: Text = Machine.Identity.local.hostname
-    val note: List[Inline] = Dashboard.note(run.record, when(run.record.started), host)
+    val note: List[Inline] = Dashboard.note(run.record, when(run.record.started), host, locale)
     Block.Item(List(Block.Paragraph(title)), action(run.id), note = note)
 
   // Whether two references are the same object, or both absent: how a board's published blocks
@@ -334,7 +386,7 @@ final class Dashboard():
     val items: List[Block.Item] = (active + completed).map(runItem)
 
     val listing: Sequence[Block] =
-      if items.nil then Sequence(Block.paragraph(t"No runs yet."))
+      if items.nil then Sequence(Block.paragraph(Phrases.noRuns()))
       else Sequence(Block.Listing(false, items))
 
     if listing != lastRuns then
@@ -381,26 +433,21 @@ final class Dashboard():
         // card in the masthead instead.
         val summary: List[Block] = if board.present then Nil else
           (active + completed).seek(_.id == run).lay(Nil: List[Block]): entry =>
-            val running: Inline = Inline.Toned(Tone.Accent, Inline.text(t"running"))
+            val running: Inline = Inline.Toned(Tone.Accent, Inline.text(Phrases.running()))
 
             val outcome: Inline = entry.record.outcome.lay(running):
-              case RunRecord.passed => Inline.Toned(Tone.Success, Inline.text(t"passed"))
-              case RunRecord.failed => Inline.Toned(Tone.Failure, Inline.text(t"failed"))
-              case _                => Inline.Toned(Tone.Warning, Inline.text(t"aborted"))
+              case RunRecord.passed => Inline.Toned(Tone.Success, Inline.text(Phrases.passed()))
+              case RunRecord.failed => Inline.Toned(Tone.Failure, Inline.text(Phrases.failed()))
+              case _                => Inline.Toned(Tone.Warning, Inline.text(Phrases.aborted()))
 
             val totals: List[Inline] = entry.record.totals.lay(Nil: List[Inline]): totals =>
-              List
-                ( Inline.Textual(t"  "),
-                  Inline.Numeral(totals.passed.toDouble, 0),
-                  Inline.Textual(t" passed, "),
-                  Inline.Numeral(totals.failed.toDouble, 0),
-                  Inline.Textual(t" failed") )
+              Inline.Textual(t"  ") :: Dashboard.tally(totals.passed, totals.failed, locale)
 
             List(Block.Paragraph(outcome :: totals))
 
         val all = summary + past + current
         content() =
-          if all.nil then Sequence(Block.paragraph(t"Nothing recorded yet."))
+          if all.nil then Sequence(Block.paragraph(Phrases.nothingRecorded()))
           else all.to[Sequence]
 
   val interface: Interface =
@@ -410,7 +457,7 @@ final class Dashboard():
           ( Panel
               ( Panel.Id(t"runs"),
                 Panel.Role.Navigation,
-                Inline.text(t"Runs"),
+                Inline.text(Phrases.runs()),
                 runs,
                 Panel.Priority.Important ),
             Panel

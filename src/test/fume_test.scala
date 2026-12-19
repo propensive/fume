@@ -2117,6 +2117,65 @@ object Tests extends Suite(m"Fume tests"):
 
       . assert(_ == (t"just now · running · on desk", t"just now · aborted · for desk"))
 
+      test(m"Fume has words in every language Pyrocosm's interface is in, English by default"):
+        def said(tongue: Optional[Text]): Text =
+          given Locale[Phrases.Spoken] = Phrases.locale(tongue)
+          Phrases.noRuns()
+
+        ( Phrases.spoken.stdlib.size, pyrocosm.Tongue.chrome.all(Phrases.spoken.has(_)),
+          said(t"fr-CA"), said(t"ko"), said(t"nl"), said(Unset) )
+
+      . assert:
+          _ ==
+            ( 13, true, t"Aucune exécution pour l'instant.", t"아직 실행이 없습니다.", t"No runs yet.",
+              t"No runs yet." )
+
+      test(m"a run's note is said in its reader's language, the names in it as they are"):
+        val japanese: Locale[Phrases.Spoken] = Phrases.locale(t"ja")
+        val totals = RunRecord.Totals(210, 3, 0, 1)
+        val failed = record(t"a", Nil, t"failed").copy(totals = totals, invoker = RunRecord.human)
+        val sent = record(t"a", Nil, t"aborted").copy(invoker = RunRecord.remote, client = t"desk")
+        val away = record(t"a", Nil, Unset).copy(invoker = RunRecord.human, machine = t"desk")
+
+        List(failed, sent, away).map: (run: RunRecord) =>
+          Inline.plain(fume.Dashboard.note(run, t"たった今", t"laptop", japanese))
+
+      . assert:
+          _ ==
+            List
+              ( t"たった今 · 214 件中 4 件失敗", t"たった今 · 中断 · desk の依頼",
+                t"たった今 · 実行中 · desk 上" )
+
+      test(m"a finished run's totals are a sentence of the reader's language about two numerals"):
+        def numerals(parts: List[Inline]): List[Double] = parts.bind:
+          case Inline.Numeral(value, _) => List(value)
+          case _                        => Nil
+
+        val english: List[Inline] = fume.Dashboard.tally(12, 3)
+        val korean: List[Inline] = fume.Dashboard.tally(12, 3, Phrases.locale(t"ko"))
+        val polish: List[Inline] = fume.Dashboard.tally(12, 3, Phrases.locale(t"pl"))
+
+        ( numerals(english), numerals(korean), numerals(polish),
+          english.exists(_ == Inline.Textual(t" passed, ")),
+          korean.exists(_ == Inline.Textual(t"개 통과, ")),
+          polish.exists(_ == Inline.Textual(t"zaliczono: ")) )
+
+      . assert(_ == (List(12.0, 3.0), List(12.0, 3.0), List(12.0, 3.0), true, true, true))
+
+      test(m"a dashboard built for a Korean reader says Fume's words in Korean"):
+        def words(dashboard: fume.Dashboard): List[Text] =
+          dashboard.interface.panels.bind: (panel: pyrocosm.Panel) =>
+            panel.title.lay(Nil: List[Text]) { title => List(Inline.plain(title)) }
+
+        val korean: fume.Dashboard = fume.Dashboard(Phrases.locale(t"ko"))
+        val plain: fume.Dashboard = fume.Dashboard()
+
+        ( words(korean), words(plain), korean.runs() == Sequence(Block.paragraph(t"아직 실행이 없습니다.")),
+          korean.content() == Sequence(Block.paragraph(t"실행을 선택하세요.")),
+          plain.runs() == Sequence(Block.paragraph(t"No runs yet.")) )
+
+      . assert(_ == (List(t"실행"), List(t"Runs"), true, true, true))
+
       test(m"a run in the list has one mark and its name, strong when it is the one selected"):
         val run = record(t"a", Nil, t"passed")
 
