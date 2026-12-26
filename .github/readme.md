@@ -311,12 +311,14 @@ fume run --program out/suites                    # an executable, such as Scala 
 fume run --program out/suites.js                 # a script, run by node
 fume run --program out/suites.wasm               # a WebAssembly component, run by wasmtime
 fume run --program 'node --stack-size=4000 out/suites.js' json/*
-fume run --program 'adb exec-out CLASSPATH=/data/local/tmp/suites.apk app_process / my.Main' \
-    --platform android
+fume run --program out/on-device.sh --platform android
 ```
 
 One word is a file, run by whatever runs such a file. Several words are a command, run as it
-is written: that is how a runtime is given options, and how a program is run on a device.
+is written, which is how a runtime is given options. A program on a device is run by a script:
+`adb shell` gives its words to the device's shell as one line, which splits them again, so the
+script quotes each argument it is given (`adb shell -T "CLASSPATH=… app_process / my.Main
+$quoted"`), and `-T` keeps the frames as they were written and the status the program's.
 `--platform` is the word the run is recorded with, and shown with on the dashboard (`native`,
 `js`, `wasi`, `android`, or any other); without it, a `.js` file is `js`, a `.wasm` file `wasi`,
 and anything else `native`.
@@ -338,8 +340,8 @@ is. Some things differ from a run of a classpath:
  - a failed equality is contrasted, and its values shown as they would be written, but a
    failed predicate's intermediate values are not, since finding them recompiles the
    predicate, which needs the JVM;
- - stopping a run stops the process fume started. For a device, that is `adb`, and what it
-   started on the device runs on until it is done.
+ - stopping a run stops the process fume started. For a device, that is the script, and
+   what `adb` started on the device runs on unless the script stops it when it is signalled.
 
 ## Running tests on another machine
 
