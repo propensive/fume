@@ -2384,6 +2384,19 @@ object Tests extends Suite(m"Fume tests"):
 
       . assert(_ == List((t"fails on demand", t"fail", true)))
 
+      test(m"a failure in a program's suite is rerun from the program"):
+        val stored: RunRecord =
+          persisted(t"20231114-222008-abab", stream(true)).copy
+            ( classpath = List(t"node", t"out/suites.js"), platform = t"js" )
+
+        val run: Journal.Run = Journal.Run(stored, Unset)
+
+        Views.failures(run, Runs.replay(stored).state).failures.map: failure =>
+          failure.rerun.sub(failure.ref.id, t"<id>")
+
+      . assert: reruns =>
+          reruns == List(t"fume run --program 'node out/suites.js' --platform js -s fume.Tiny <id>")
+
       test(m"frames of another event schema are reported incompatible"):
         val bogus: List[Data] = List(t"not a fingerprint".in[Data])
         val stored: RunRecord = persisted(t"20231114-222008-0000", bogus)
