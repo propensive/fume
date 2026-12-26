@@ -25,6 +25,7 @@ fume serve stop                         # stop serving it
 fume mcp                                # serve the MCP server agents query about runs until Ctrl+C
 fume run -c out.jar --coverage my.Class # record which tests reach that class's code
 fume run -c out.jar --machine laptop    # run the selection on another machine's fume
+fume run --program suites.js            # run a program's suites, where there is no JVM
 fume listen                             # accept runs sent from other machines until Ctrl+C
 fume swarm invite                       # admit another machine to this one's swarm
 fume install                            # install tab-completions and the manpage
@@ -298,6 +299,46 @@ No tool takes an optional parameter, because synesthesia lists every parameter a
 cannot decode an absent one; its tool errors, resource MIME types and capture checking have
 similar gaps, which [propensive/soundness#2187](https://github.com/propensive/soundness/issues/2187)
 records, and fume designs around until they are addressed.
+
+## Suites where there is no JVM
+
+Scala.js, Scala Native and a WebAssembly component have no classpath: every suite is linked
+into one program, and nothing in it can be found by its name. An APK's classes are run on a
+device. For these, `--program` stands where `--classpath` would, and names the program:
+
+```sh
+fume run --program out/suites                    # an executable, such as Scala Native links
+fume run --program out/suites.js                 # a script, run by node
+fume run --program out/suites.wasm               # a WebAssembly component, run by wasmtime
+fume run --program 'node --stack-size=4000 out/suites.js' json/*
+fume run --program 'adb exec-out CLASSPATH=/data/local/tmp/suites.apk app_process / my.Main' \
+    --platform android
+```
+
+One word is a file, run by whatever runs such a file. Several words are a command, run as it
+is written: that is how a runtime is given options, and how a program is run on a device.
+`--platform` is the word the run is recorded with, and shown with on the dashboard (`native`,
+`js`, `wasi`, `android`, or any other); without it, a `.js` file is `js`, a `.wasm` file `wasi`,
+and anything else `native`.
+
+Fume asks two things of the program, by the arguments it adds to the command:
+
+ - `--suites` prints the name of each suite linked into it, one to a line;
+ - `--frames <suite> <term>…` runs that suite with the selection, writing its events to
+   standard output exactly as `probably.Standalone` does from a JVM: the schema's fingerprint,
+   then a frame for each event as it happens (`probably.Streamer.stream`, given the suite
+   itself). Whatever the suite prints must go to standard error.
+
+Each suite is a process of its own, and its frames are read as they arrive, so the board and the
+dashboard follow such a run test by test, and it is recorded, replayed and queried as any other
+is. Some things differ from a run of a classpath:
+
+ - a program has no index of tests, so every suite it names is run, each given the selection,
+   and `fume list`, tab-completion of terms, `--coverage` and `--machine` do not apply to one;
+ - a failed assertion is not diagnosed further, since that recompiles the predicate, which
+   needs the JVM;
+ - stopping a run stops the process fume started. For a device, that is `adb`, and what it
+   started on the device runs on until it is done.
 
 ## Running tests on another machine
 

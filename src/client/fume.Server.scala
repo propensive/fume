@@ -205,7 +205,12 @@ object Dashboard:
       if record.machine == host || record.machine == t"" then Nil
       else List(Inline.text(Phrases.onMachine(record.machine)()))
 
-    val rest: List[List[Inline]] = List(Inline.text(result)) + launcher + machine
+    // Where a program's suites ran, if not on a JVM: `on Scala Native`, as a machine is named.
+    val platform: List[List[Inline]] =
+      record.platform.lay(Nil: List[List[Inline]]): platform =>
+        List(Inline.text(Phrases.onMachine(RunRecord.platformName(platform))()))
+
+    val rest: List[List[Inline]] = List(Inline.text(result)) + launcher + machine + platform
     Inline.text(when) + rest.bind: part => Inline.Textual(t" · ") :: part
 
   // The word for how a run stands: one of the outcomes a record knows, in the reader's

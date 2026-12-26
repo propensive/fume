@@ -74,6 +74,14 @@ object RunRecord:
   val remote: Text = t"remote"
   val mcp: Text = t"mcp"
 
+  // The platforms fume has a name for, as a reader knows them; any other is its own name.
+  def platformName(platform: Text): Text = platform match
+    case t"native"  => t"Scala Native"
+    case t"js"      => t"Scala.js"
+    case t"wasi"    => t"WASI"
+    case t"android" => t"Android"
+    case other      => other
+
   val passed: Text = t"passed"
   val failed: Text = t"failed"
   val aborted: Text = t"aborted"
@@ -85,6 +93,10 @@ object RunRecord:
 // one daemon is read by the next. The results themselves are not here: they are replayed from
 // the suites' event frames, stored beside the record, so the record stays small however large
 // the run.
+//
+// A run of a program's suites, where there is no JVM, has a `platform`: the word its
+// invocation gave for where the program runs (`native`, `js`, `wasi`, `android`), and its
+// `classpath` is the command which runs the program. A run from a classpath has none.
 //
 // Vocabularies: `invoker` is `human`, `claude`, `codex`, `remote` or `mcp`; `outcome` is `passed`,
 // `failed`, `aborted` or `timed-out`, and absent while the run is in flight.
@@ -102,7 +114,8 @@ case class RunRecord
     selection: List[Text],
     scheduled: List[Text],
     suites:    List[RunRecord.Suite],
-    totals:    Optional[RunRecord.Totals] ):
+    totals:    Optional[RunRecord.Totals],
+    platform:  Optional[Text] = Unset ):
 
   def running: Boolean = finished.absent
   def duration: Optional[Duration] = finished.let(_ - started)

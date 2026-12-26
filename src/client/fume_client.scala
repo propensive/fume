@@ -202,6 +202,19 @@ object ui:
           "a source file or directory, such as src/core, or a glob over either, such as " +
           "'mypackage.My*' or 'src/**/*.scala'; repeatable" )
 
+  // A program of suites, where there is no classpath: see `Program`. `--platform` is the
+  // word the run is recorded with, for a program whose name does not say where it runs.
+  val Program =
+    Setting[Text]
+      ( t"program",
+        t"a program of suites to run in place of a classpath: an executable, a .js script for " +
+          t"node, a .wasm component for wasmtime, or the command which runs one" )
+
+  val Platform =
+    Setting[Text]
+      ( t"platform",
+        t"with --program, where the program runs: native, js, wasi, android or any other word" )
+
   val Fork =
     Flag[Unit]
       ( "fork",
@@ -346,7 +359,14 @@ private def dispatch()
   // The run command's whole body, shared by `fume run …` and the BARE `fume …` (running is
   // the default when no subcommand is given).
   def runSelection(rest: List[Argument]) =
-    val classpath: Optional[LocalClasspath] = classpathSetting()
+    // A program stands where a classpath would, and is a classpath of nothing to whatever
+    // reads one: its index of tests is empty, and its loader has no Probably to ask anything of.
+    val program: Optional[Program] = ui.Program().let(fume.Program(_, ui.Platform()))
+    val configured: Optional[LocalClasspath] = classpathSetting()
+
+    val classpath: Optional[LocalClasspath] =
+      program.lay(configured): _ => LocalClasspath()
+
     val suite: Prospective[Text] = suiteFlag(classpath)
     val kinds: List[Text] = selectedKinds + kindSetting().lay(Nil: List[Text])(List(_))
     val words: List[Text] = Selection.words(rest.map { (argument: Argument) => argument() })
@@ -376,11 +396,13 @@ private def dispatch()
     execute:
       given Stdio = summon[Invocation].stdio
 
+      // A program is run where it is: another machine has neither it nor what runs it.
       val machine: Optional[Machine] =
-        where.let: name => executors.seek(_.machine.name == name).let(_.machine)
+        if program.present then Unset
+        else where.let: name => executors.seek(_.machine.name == name).let(_.machine)
 
       classpath match
-        case _ if where.present && machine.absent =>
+        case _ if program.absent && where.present && machine.absent =>
           Render.announce
             ( t"no machine named ${where.or(t"")} is on the swarm or declared",
               FumeBolts(FumeBolts.noMachine) )
@@ -406,9 +428,15 @@ private def dispatch()
           // tests, so that a selection naming one test runs the suite declaring it and not
           // the body of every other (see `Suites.reached`). A selection reaching no suite
           // is the run every suite would have reported nothing for: it passes, and says so.
-          val discovered: List[Text] = Suites.discover(classpath)
+          //
+          // A program has no index: its suites are those it names, and each is run, since
+          // nothing says which of them the selection could reach.
+          val discovered: List[Text] = program.lay(Suites.discover(classpath))(_.suites())
           val chosen: Optional[Text] = suite()
-          val suites: List[Text] = selectSuites(classpath, chosen, selectionArgs)
+
+          val suites: List[Text] =
+            program.lay(selectSuites(classpath, chosen, selectionArgs)): _ =>
+              chosen.lay(discovered): chosen => discovered.filter(_ == chosen)
 
           // The code whose coverage is asked for, recompiled with probes — unless it has been
           // before — once it is known that there is something to run. Coverage is read out of
@@ -418,9 +446,11 @@ private def dispatch()
 
           val planned: (Optional[fume.Coverage.Plan], List[Text]) =
             if coverageTerms.nil || !runnable then (Unset, Nil: List[Text])
-            else if fork || where.present then
+            else if fork || where.present || program.present then
               ( Unset,
-                List(t"--coverage applies to a run in this process: not with --fork or --machine") )
+                List
+                  ( t"--coverage applies to a run in this process: not with --fork, --machine " +
+                      t"or --program" ) )
             else
               Render.announce(t"preparing coverage of ${coverageTerms.join(t", ")}")
 
@@ -435,7 +465,9 @@ private def dispatch()
 
           if discovered.nil || chosen.lay(false) { chosen => !discovered.has(chosen) } then
             Render.announce
-              ( t"no test suites were found on the classpath", FumeBolts(FumeBolts.noSuites) )
+              ( program.lay(t"no test suites were found on the classpath"): program =>
+                  t"${program.name} named no test suites when asked for them with --suites",
+                FumeBolts(FumeBolts.noSuites) )
 
             NoSuites
           else if suites.nil then
@@ -537,6 +569,14 @@ private def dispatch()
             if fork && machine.present
             then Render.announce(t"--fork does not apply to a remote run; ignoring it")
 
+            program.let: program =>
+              if where.present
+              then Render.announce(t"--machine does not apply to a program; running it here")
+
+              Render.announce:
+                t"running ${suites.size} suites of ${program.name} on " +
+                  RunRecord.platformName(program.platform)
+
             // `--fork` runs each suite in a JVM of its own, in the invocation's directory and
             // environment, where in-process a suite sees the daemon's, which belong to no
             // invocation; and with a temporary directory of its own (`Scratches`). A suite whose
@@ -544,7 +584,7 @@ private def dispatch()
             // model and board as an in-process one; an older one is forked the legacy way, and
             // renders its own report, so there is no board.
             val loader: Classloader = running.classloader(Classloader.Delegation.Preferential)
-            val legacyFork: Boolean = fork && !EventStream.forkable(loader)
+            val legacyFork: Boolean = program.absent && fork && !EventStream.forkable(loader)
 
             val model = Model()
             val shown: Boolean = !terse && tty && !legacyFork
@@ -559,7 +599,9 @@ private def dispatch()
             // never ran, or any suite once the selection narrows the run — the count is
             // what the classpath's index of tests declares for the selection, which costs
             // a read of the index and runs nothing.
-            val forecast: Forecasts.Forecast = Forecasts.load(classpath(), Forecasts.directory)
+            // What the forecast is kept under: the classpath, or the program in its place.
+            val source: Text = program.lay(classpath())(_.name)
+            val forecast: Forecasts.Forecast = Forecasts.load(source, Forecasts.directory)
             val narrowed: Boolean = !selectionArgs.nil
             val index: Index = Suites.index(classpath)
 
@@ -604,8 +646,12 @@ private def dispatch()
                 captured: (Text, Text) => Unit )
             :   Optional[EventStream.Outcome] =
 
-              if fork then EventStream.forked(running, suite, args)(sink, abort, captured)
-              else EventStream.frames(running, suite, args, shared)(sink, abort, captured)
+              program match
+                case program: Program => program.frames(suite, args)(sink, abort, captured)
+
+                case _ =>
+                  if fork then EventStream.forked(running, suite, args)(sink, abort, captured)
+                  else EventStream.frames(running, suite, args, shared)(sink, abort, captured)
 
             val schedule: scala.collection.mutable.ListBuffer[TestEvent.TestScheduled] =
               scala.collection.mutable.ListBuffer()
@@ -715,10 +761,11 @@ private def dispatch()
                 ( workspace,
                   summon[Resident].pid.value.show,
                   Invoker.detect,
-                  classpath().cut(t":"),
+                  program.lay(classpath().cut(t":"))(_.command),
                   args,
                   suites,
-                  machine.let(_.name).or(Machine.Identity.local.hostname) )
+                  machine.let(_.name).or(Machine.Identity.local.hostname),
+                  program.let(_.platform) )
 
             Runs.prune(retention)
             Server.open(journalId, model)
@@ -803,6 +850,10 @@ private def dispatch()
               remaining match
                 case _ if aborted() =>
                   (failures, ran)
+
+                // A program's suites have no other way to be run than the one which failed.
+                case _ :: _ if program.present =>
+                  (failures + remaining.size, ran + remaining.size)
 
                 case head :: tail =>
                   Render.announce(t"running $head")
@@ -898,13 +949,23 @@ private def dispatch()
 
                     case EventStream.Outcome.Incompatible(theirs, ours) =>
                       Render.announce
-                        ( t"the classpath was built against an incompatible Soundness; " +
-                            t"using the legacy run",
+                        ( program.lay
+                            ( t"the classpath was built against an incompatible Soundness; " +
+                                t"using the legacy run" ):
+                            program =>
+                              t"${program.name} was built against an incompatible Soundness",
                           FumeBolts(FumeBolts.incompatible, 1) )
 
                       Render.announce(t"  the suites' event schema is $theirs")
                       Render.announce(t"  fume's is                   $ours")
                       (failures, ran, remaining)
+
+                    case _ if program.present =>
+                      Render.announce
+                        ( t"could not run $head: is what runs the program on the path?",
+                          FumeBolts(FumeBolts.uninvocable) )
+
+                      next(false, Unset)
 
                     case _ =>
                       Render.announce:
@@ -1287,7 +1348,7 @@ private def dispatch()
 
             // What this run taught about its suites, for the next run's forecast.
             Journal.completed.seek(_.id == journalId).let: run =>
-              Forecasts.save(classpath(), run.record.suites, Forecasts.directory)
+              Forecasts.save(source, run.record.suites, Forecasts.directory)
 
             // The banner renders over the aggregate of every event-run suite; when every
             // suite ran legacy (each rendered its own report already), only the summary
@@ -1792,7 +1853,7 @@ private def selectionArguments(rest: List[Argument]): List[Argument] =
     List(ui.Classpath.flag, ui.Suite, ui.Kind.flag, ui.Tag, ui.Axis, ui.Exclude, ui.FailFast.flag,
          ui.MaxLoad.flag, ui.DurationScale.flag, ui.Target.flag, ui.Machine.flag,
          ui.ListenPort.flag, ui.McpPort.flag, ui.Retention.flag, ui.Timeout.flag,
-         ui.Coverage, ui.CoverageOptions.flag)
+         ui.Coverage, ui.CoverageOptions.flag, ui.Program.flag, ui.Platform.flag)
 
   def recur(args: List[Argument], terms: List[Argument]): List[Argument] = args match
     case head :: tail =>

@@ -2076,6 +2076,32 @@ object Tests extends Suite(m"Fume tests"):
 
     . assert: (scale, factor) => factor == t"$scale.000000000"
 
+    suite(m"A program of suites"):
+      test(m"a command is its words, and a quoted part is one word, or part of one"):
+        ( Program.words(t"node --stack-size=4000 out/suites.js"),
+          Program.words(t"  adb exec-out 'CLASSPATH=/data/a b.apk app_process' \"\" x'y z'  ") )
+
+      . assert: words =>
+          words ==
+            ( List(t"node", t"--stack-size=4000", t"out/suites.js"),
+              List(t"adb", t"exec-out", t"CLASSPATH=/data/a b.apk app_process", t"", t"xy z") )
+
+      test(m"a file is run by what runs such a file, and its name says where"):
+        def shape(text: Text): Optional[(Text, Text)] =
+          Program(text, Unset).let: program => (program.command.head.or(t""), program.platform)
+
+        (shape(t"out/suites.js"), shape(t"out/suites.wasm"), shape(t"out/suites"), shape(t" "))
+
+      . assert: shapes =>
+          shapes ==
+            ( (t"node", t"js"), (t"wasmtime", t"wasi"), (t"out/suites", t"native"), Unset )
+
+      test(m"a command is run as it is written, under the platform it is given"):
+        Program(t"adb exec-out app_process / my.Main", t"android").let: program =>
+          (program.command.size, program.platform)
+
+      . assert(_ == (5, t"android"))
+
     suite(m"Runs, records and the MCP server"):
       import charsets.utf8Charset
       import formatting.compactJsonFormatting
@@ -2116,6 +2142,24 @@ object Tests extends Suite(m"Fume tests"):
         (noted(running), noted(sent))
 
       . assert(_ == (t"just now · running · on desk", t"just now · aborted · for desk"))
+
+      test(m"a run of a program's suites is noted with the platform it ran on"):
+        val totals = RunRecord.Totals(38, 0, 0, 0)
+        val native = record(t"a", Nil, t"passed").copy(totals = totals, platform = t"native")
+        val other = native.copy(platform = t"esp32", invoker = RunRecord.human)
+        (noted(native), noted(other))
+
+      . assert: notes =>
+          notes == (t"just now · 38 passed ·  Claude · on Scala Native", t"just now · 38 passed · on esp32")
+
+      test(m"a record keeps its platform, and one written before there were any has none"):
+        val plain: RunRecord = record(t"a", Nil, t"passed")
+        val written: Text = RunRecord.write(plain)
+
+        ( written.contains(t"platform"), RunRecord.read(written).let(_.platform),
+          RunRecord.read(RunRecord.write(plain.copy(platform = t"wasi"))).let(_.platform) )
+
+      . assert(_ == (false, Unset, t"wasi"))
 
       test(m"Fume has words in every language Pyrocosm's interface is in, English by default"):
         def said(tongue: Optional[Text]): Text =

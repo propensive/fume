@@ -254,6 +254,33 @@ object EventStream:
         captured(t"", scala.caps.unsafe.unsafeAssumeSeparate(safely(errors.await()).or(t"")))
         outcome
 
+  // As `forked`, but the suite is one of a program's, where there is no JVM to find it by
+  // name: an executable of Scala Native's, a script Node runs, a WebAssembly component under
+  // wasmtime, an APK's classes on a device. `command` runs the program, and is given
+  // `--frames`, the suite and the selection; the program writes the same frames to its
+  // standard output as `probably.Standalone` does, each as its event happens, so the run is
+  // followed test by test. Stopping it stops the process fume started, which for a device
+  // reached through `adb` is `adb`, and not what it started there.
+  def program
+    ( command: List[Text], suite: Text, args: List[Text] )
+    ( sink:     Sink^,
+      abort:    () => Boolean,
+      captured: (Text, Text) => Unit )
+    ( using Monitor, WorkingDirectory, Environment )
+  :   Optional[Outcome] =
+
+    safely:
+      val job = sh"$command --frames $suite $args".fork[Unit]()
+      val errors = async(job.errorText())
+
+      val producer: Producer^{job} = new Producer:
+        def exit(): Int = job.status()
+        def stop(): Unit = job.abort()
+
+      val outcome = consume(job.stdout().chain, sink, abort, producer)
+      captured(t"", scala.caps.unsafe.unsafeAssumeSeparate(safely(errors.await()).or(t"")))
+      outcome
+
   def stream
     ( classpath: LocalClasspath,
       suite:     Text,
