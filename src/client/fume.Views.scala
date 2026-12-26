@@ -98,8 +98,10 @@ object Views:
   // the suite.
   private def rerun(record: RunRecord, scope: Text, ref: TestEvent.Ref): Text =
     val term: Text = if ref.id == t"" then ref.path.join(t"/") else ref.id
-    val classpath: Text = record.classpath.join(t":")
-    t"fume run -c $classpath -s $scope $term"
+    // A program's record holds the command which runs it, where a classpath's holds its
+    // entries.
+    record.platform.lay(t"fume run -c ${record.classpath.join(t":")} -s $scope $term"): platform =>
+      t"fume run --program '${record.classpath.join(t" ")}' --platform $platform -s $scope $term"
 
   private def bench(bench: TestEvent.BenchmarkRecorded): Api.Benchmark =
     Api.Benchmark

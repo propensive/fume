@@ -118,7 +118,8 @@ object Journal:
       classpath: List[Text],
       selection: List[Text],
       scheduled: List[Text],
-      machine:   Text )
+      machine:   Text,
+      platform:  Optional[Text] = Unset )
     ( using Environment )
   :   Text =
 
@@ -131,7 +132,7 @@ object Journal:
       val record: RunRecord =
         RunRecord
           ( id, Fume.version, workspace, invoker.word, client, machine, started, Unset, Unset,
-            classpath, selection, scheduled, Nil, Unset )
+            classpath, selection, scheduled, Nil, Unset, platform )
 
       active0 = Run(record, Unset) :: active0
       Runs.write(record)

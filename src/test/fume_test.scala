@@ -2076,6 +2076,74 @@ object Tests extends Suite(m"Fume tests"):
 
     . assert: (scale, factor) => factor == t"$scale.000000000"
 
+    suite(m"A program of suites"):
+      test(m"a command is its words, and a quoted part is one word, or part of one"):
+        ( Program.words(t"node --stack-size=4000 out/suites.js"),
+          Program.words(t"  adb exec-out 'CLASSPATH=/data/a b.apk app_process' \"\" x'y z'  ") )
+
+      . assert: words =>
+          words ==
+            ( List(t"node", t"--stack-size=4000", t"out/suites.js"),
+              List(t"adb", t"exec-out", t"CLASSPATH=/data/a b.apk app_process", t"", t"xy z") )
+
+      test(m"a file is run by what runs such a file, and its name says where"):
+        def shape(text: Text): Optional[(Text, Text)] =
+          Program(text, Unset).let: program => (program.command.head.or(t""), program.platform)
+
+        (shape(t"out/suites.js"), shape(t"out/suites.wasm"), shape(t"out/suites"), shape(t" "))
+
+      . assert: shapes =>
+          shapes ==
+            ( (t"node", t"js"), (t"wasmtime", t"wasi"), (t"out/suites", t"native"), Unset )
+
+      test(m"a command is run as it is written, under the platform it is given"):
+        Program(t"adb exec-out app_process / my.Main", t"android").let: program =>
+          (program.command.size, program.platform)
+
+      . assert(_ == (5, t"android"))
+
+      // A program which answers as one of Probably's does, without being one: a script which
+      // names a suite, and writes the frames that suite streams from this JVM.
+      test(m"a program names its suites, and its frames are read as a forked suite's are"):
+        import probates.cancelProbate
+        import threads.platformThreads
+        given WorkingDirectory = () => t"/"
+        given Environment = name => if name == t"PATH" then t"/usr/bin:/bin" else Unset
+
+        val output = java.io.ByteArrayOutputStream()
+        probably.Streamer.stream(t"fume.Tiny", t"", output)
+
+        Scratches.lend: (scratch, _) =>
+          val directory = java.nio.file.Path.of(scratch.s).nn
+          val frames = directory.resolve("frames.bin").nn
+          val script = directory.resolve("suites").nn
+          java.nio.file.Files.write(frames, output.toByteArray.nn)
+
+          java.nio.file.Files.writeString
+            ( script,
+              s"#!/bin/sh\nif [ \"$$1\" = --suites ]; then echo fume.Tiny; else cat '$frames'; fi\n" )
+
+          script.toFile.nn.setExecutable(true)
+
+          supervise:
+            Program(script.toString.tt, Unset).let: program =>
+              val outcomes: scala.collection.mutable.ListBuffer[Text] =
+                scala.collection.mutable.ListBuffer()
+
+              val sink: EventStream.Sink =
+                EventStream.Sink.decoding:
+                  case completed: TestEvent.TestCompleted => outcomes.append(completed.outcome.outcome)
+                  case _                                  => ()
+
+              val outcome: Optional[EventStream.Outcome] =
+                program.frames(t"fume.Tiny", Nil)(sink, () => false, (_, _) => ())
+
+              (program.suites(), outcomes.toList.to(List), outcome)
+
+      . assert: result =>
+          result ==
+            ( List(t"fume.Tiny"), List(t"pass", t"pass"), EventStream.Outcome.Completed(0) )
+
     suite(m"Runs, records and the MCP server"):
       import charsets.utf8Charset
       import formatting.compactJsonFormatting
@@ -2116,6 +2184,24 @@ object Tests extends Suite(m"Fume tests"):
         (noted(running), noted(sent))
 
       . assert(_ == (t"just now · running · on desk", t"just now · aborted · for desk"))
+
+      test(m"a run of a program's suites is noted with the platform it ran on"):
+        val totals = RunRecord.Totals(38, 0, 0, 0)
+        val native = record(t"a", Nil, t"passed").copy(totals = totals, platform = t"native")
+        val other = native.copy(platform = t"esp32", invoker = RunRecord.human)
+        (noted(native), noted(other))
+
+      . assert: notes =>
+          notes == (t"just now · 38 passed ·  Claude · on Scala Native", t"just now · 38 passed · on esp32")
+
+      test(m"a record keeps its platform, and one written before there were any has none"):
+        val plain: RunRecord = record(t"a", Nil, t"passed")
+        val written: Text = RunRecord.write(plain)
+
+        ( written.contains(t"platform"), RunRecord.read(written).let(_.platform),
+          RunRecord.read(RunRecord.write(plain.copy(platform = t"wasi"))).let(_.platform) )
+
+      . assert(_ == (false, Unset, t"wasi"))
 
       test(m"Fume has words in every language Pyrocosm's interface is in, English by default"):
         def said(tongue: Optional[Text]): Text =
@@ -2297,6 +2383,19 @@ object Tests extends Suite(m"Fume tests"):
         failures.failures.map(summarize)
 
       . assert(_ == List((t"fails on demand", t"fail", true)))
+
+      test(m"a failure in a program's suite is rerun from the program"):
+        val stored: RunRecord =
+          persisted(t"20231114-222008-abab", stream(true)).copy
+            ( classpath = List(t"node", t"out/suites.js"), platform = t"js" )
+
+        val run: Journal.Run = Journal.Run(stored, Unset)
+
+        Views.failures(run, Runs.replay(stored).state).failures.map: failure =>
+          failure.rerun.sub(failure.ref.id, t"<id>")
+
+      . assert: reruns =>
+          reruns == List(t"fume run --program 'node out/suites.js' --platform js -s fume.Tiny <id>")
 
       test(m"frames of another event schema are reported incompatible"):
         val bogus: List[Data] = List(t"not a fingerprint".in[Data])
