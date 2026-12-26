@@ -2102,6 +2102,48 @@ object Tests extends Suite(m"Fume tests"):
 
       . assert(_ == (5, t"android"))
 
+      // A program which answers as one of Probably's does, without being one: a script which
+      // names a suite, and writes the frames that suite streams from this JVM.
+      test(m"a program names its suites, and its frames are read as a forked suite's are"):
+        import probates.cancelProbate
+        import threads.platformThreads
+        given WorkingDirectory = () => t"/"
+        given Environment = name => if name == t"PATH" then t"/usr/bin:/bin" else Unset
+
+        val output = java.io.ByteArrayOutputStream()
+        probably.Streamer.stream(t"fume.Tiny", t"", output)
+
+        Scratches.lend: (scratch, _) =>
+          val directory = java.nio.file.Path.of(scratch.s).nn
+          val frames = directory.resolve("frames.bin").nn
+          val script = directory.resolve("suites").nn
+          java.nio.file.Files.write(frames, output.toByteArray.nn)
+
+          java.nio.file.Files.writeString
+            ( script,
+              s"#!/bin/sh\nif [ \"$$1\" = --suites ]; then echo fume.Tiny; else cat '$frames'; fi\n" )
+
+          script.toFile.nn.setExecutable(true)
+
+          supervise:
+            Program(script.toString.tt, Unset).let: program =>
+              val outcomes: scala.collection.mutable.ListBuffer[Text] =
+                scala.collection.mutable.ListBuffer()
+
+              val sink: EventStream.Sink =
+                EventStream.Sink.decoding:
+                  case completed: TestEvent.TestCompleted => outcomes.append(completed.outcome.outcome)
+                  case _                                  => ()
+
+              val outcome: Optional[EventStream.Outcome] =
+                program.frames(t"fume.Tiny", Nil)(sink, () => false, (_, _) => ())
+
+              (program.suites(), outcomes.toList.to(List), outcome)
+
+      . assert: result =>
+          result ==
+            ( List(t"fume.Tiny"), List(t"pass", t"pass"), EventStream.Outcome.Completed(0) )
+
     suite(m"Runs, records and the MCP server"):
       import charsets.utf8Charset
       import formatting.compactJsonFormatting

@@ -335,8 +335,9 @@ is. Some things differ from a run of a classpath:
 
  - a program has no index of tests, so every suite it names is run, each given the selection,
    and `fume list`, tab-completion of terms, `--coverage` and `--machine` do not apply to one;
- - a failed assertion is not diagnosed further, since that recompiles the predicate, which
-   needs the JVM;
+ - a failed equality is contrasted, and its values shown as they would be written, but a
+   failed predicate's intermediate values are not, since finding them recompiles the
+   predicate, which needs the JVM;
  - stopping a run stops the process fume started. For a device, that is `adb`, and what it
    started on the device runs on until it is done.
 

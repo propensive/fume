@@ -732,8 +732,12 @@ private def dispatch()
 
             // Failed assertions are diagnosed, when the suites' Probably can (see
             // `EventStream.diagnostic`): nothing is computed for an assertion which passes.
+            //
+            // A program is asked for what needs no compiler where it runs: the two sides of
+            // a failed equality contrasted, and each value as a programmer would write it.
             val diagnosisTerms: List[Text] =
-              if !legacyFork && EventStream.diagnostic(loader) then List(EventStream.diagnosis)
+              if program.present then List(EventStream.portableDiagnosis)
+              else if !legacyFork && EventStream.diagnostic(loader) then List(EventStream.diagnosis)
               else Nil
 
             val args: List[Text] = scaleTerms + workerTerms + diagnosisTerms + selectionArgs

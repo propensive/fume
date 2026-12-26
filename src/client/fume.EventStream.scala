@@ -120,6 +120,10 @@ object EventStream:
   // the two sides of a failed equality contrasted, and each value as a programmer would write it.
   val diagnosis: Text = t"--diagnose=dissect,contrast,inspect"
 
+  // What is asked of a program of suites, which has no JVM: reading a predicate back and
+  // evaluating it again compiles it, and there is no compiler where the program runs.
+  val portableDiagnosis: Text = t"--diagnose=contrast,inspect"
+
   // A consumer of a suite's frames: shown the first (fingerprint) frame, which it may reject,
   // and then every event frame. The decoding sink is the local run's; a worker relaying a run
   // to another fume forwards every frame, the fingerprint included, and rejects nothing, so
