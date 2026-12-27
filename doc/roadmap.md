@@ -199,9 +199,10 @@ otherwise.
 
 ## Phase 5: Integration surfaces
 
-- **5.1 MCP server.** *Landed (first cut):* `fume mcp` and the `mcp` keyword serve
-  synesthesia's streamable HTTP transport (synesthesia has no stdio transport) on
-  `mcp-port`, and the dashboard mounts the same server at `/mcp`. Query tools — `runs`,
+- **5.1 MCP server.** *Landed (first cut):* the daemon serves synesthesia's streamable HTTP
+  transport (synesthesia has no stdio transport) on `mcp-port` from its start, through
+  Pyrocosm's `McpService`, which the hub finds and answers for at its one `/mcp`; `fume mcp`
+  says where; and the dashboard mounts the same server at `/mcp`. Query tools — `runs`,
   `runsIn`, `run`, `results`, `suiteResults`, `test`, `benchmarks`, `failures`, `captured`,
   `processes`, `suites`, `tests` — answer with the `fume.Api` types, whose derived JSON Schema
   `fume://schema` serves; `fume://docs` and `fume://runs/latest` too. No optional parameters

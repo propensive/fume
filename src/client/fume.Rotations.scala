@@ -70,7 +70,7 @@ object Rotations:
   // The roles of the axes of a layout: the categories, and the series.
   def roles(axes: List[Text]): (List[Text], Optional[Text]) = axes.reverse match
     case series :: categories => (categories.reverse, series)
-    case _                    => (Nil, Unset)
+    case _                    => (Nil: List[Text], Unset)
 
   // What a layout is called beside the button which turns it: rows × columns.
   def describe(axes: List[Text]): Text =

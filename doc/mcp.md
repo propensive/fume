@@ -10,14 +10,14 @@ record and event stream fume's own terminal report and dashboard are.
 
 The server speaks MCP's streamable HTTP transport, at the path `/mcp`:
 
- - `fume mcp` serves it at `http://localhost:8092/mcp` until Ctrl+C; `--mcp-port`, or `mcp-port`
-   in a configuration file, changes the port;
- - a bare `mcp` keyword in `.pyrocosm/fume/config.tel` or `~/.config/fume/config.tel` serves it
-   from the moment the daemon starts, for as long as it lives, so an agent always finds it;
+ - the daemon serves it from the moment it starts, for as long as it lives, so an agent always
+   finds it: at `http://localhost:8092/mcp`, where `mcp-port` in `.pyrocosm/fume/config.tel` or
+   `~/.config/fume/config.tel` changes the port. `fume mcp` says where it is being served;
+ - the machine's Pyrocosm hub finds that server and serves it at its own
+   `http://localhost:8090/mcp`, with every other Pyrocosm tool's at once: fume's tools are
+   there as `fume_runs`, `fume_failures` and the rest, whether or not a dashboard is served;
  - the dashboard (`fume serve`, or `serve` in a configuration file) mounts it at `/mcp` too, so
-   it is `http://localhost:8090/fume/mcp` through the machine's Pyrocosm hub; and the hub's own
-   `http://localhost:8090/mcp` serves every Pyrocosm tool's MCP server at once, fume's tools
-   among them as `fume_runs`, `fume_failures` and the rest.
+   it is also `http://localhost:8090/fume/mcp` through the hub.
 
 Claude Code connects with:
 

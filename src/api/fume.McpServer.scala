@@ -32,8 +32,6 @@
                                                                                                   */
 package fume
 
-import java.util.concurrent as juc
-
 import soundness.*
 
 import codepages.utf8Codepage
@@ -41,14 +39,14 @@ import errorDiagnostics.emptyDiagnostics
 import formatting.indentedJsonFormatting
 import internetAccess.online
 import logging.silentLogging
-import pyrocosm.Tool
+import pyrocosm.McpService
 import webserverErrorPages.minimalErrorPage
 
 // Fume as an MCP server: the tools an agent calls to ask about runs — the journal's and the
 // persisted ones — their results and failures, the daemon's processes, and the tests a
 // classpath declares; and the resources describing them. Served over MCP's streamable HTTP
-// transport at `/mcp`: on a port of its own by the `mcp` service (`fume mcp`, or `mcp` in a
-// configuration file), and on the dashboard's port whenever the dashboard serves.
+// transport at `/mcp`: on a port of its own by the `mcp` service, which the daemon always
+// runs and Pyrocosm's hub answers for, and on the dashboard's port whenever the dashboard serves.
 //
 // The server lives here, outside capture checking, because its specification is derived by
 // synesthesia's macro from the annotated methods below, and the generated code is not
@@ -101,14 +99,6 @@ object McpServer extends Mcp.Server():
 
   private def answering: Answers =
     unsafely(answers.or(throw Api.Error(Api.Error.Reason.Unregistered)))
-
-  // The specification the macro derives encodes a list literal of two texts — the visibility
-  // of an `@ui` resource, which no tool here declares, so the code never runs — whose type is
-  // a POPULATED list, which jacinta's list encoder (matched on the list constructor alone)
-  // does not cover, and whose fallback encoder asks, at this site, for a text encoding. This
-  // instance answers it, so the specification derives. (Upstream, synesthesia should ascribe
-  // the literal's type: propensive/soundness#2187.)
-  given populatedTexts: (List[Text] & Populated) is Encodable in Text = _.join(t",")
 
   @tool
   @about
@@ -209,56 +199,11 @@ object McpServer extends Mcp.Server():
     pyrocosm.Resources.text(t"fume/mcp.md")
     . or(t"The documentation was not bundled with this build of fume.")
 
-  // Answers a request for `/mcp`, and nothing else: the dashboard chains this after its own
-  // assets, and the `mcp` service serves it alone.
-  def respond(request: Http.Request)(using Monitor, Probate): Optional[Http.Response] =
-    val path: Text = request.target.cut(t"?").head
-
-    if path != t"/mcp" then Unset else
-      given Http.Request = request
-      // An unknown tool or resource raises `Mcp.Error`, which the protocol answers as a
-      // JSON-RPC error; the tactic that lets it propagate is all that is needed.
-      unsafely(serve)
-
-  // As `respond`, for a host holding no monitor: each request is supervised on its own, which
-  // serves the tool calls and listings an agent makes by POST; the server-to-client stream a
-  // GET opens, which no tool here uses, lives only as long as its request on such a host.
-  def answer(request: Http.Request): Optional[Http.Response] =
-    import threads.platformThreads
-    import probates.cancelProbate
-    unsafely(supervise(respond(request)))
-
-  val service: Tool.Service = new Tool.Service:
-    def keyword: Text = t"mcp"
-    def portKeyword: Text = t"mcpPort"
-    def port: Int = 8092
-
-    @volatile
-    private var latch: juc.CountDownLatch = juc.CountDownLatch(0)
-
-    def serve(port: Int, settings: Text => Optional[Text])(using monitor: Monitor, probate: Probate)
-    :   Unit =
-
-      val waiting: juc.CountDownLatch = juc.CountDownLatch(1)
-      latch = waiting
-
-      safely:
-        val running =
-          SocketServer(port).handle:
-            val request: Http.Request = summon[Http.Request]
-            respond(request).or(Http.Response(Http.NotFound)(t"Not found"))
-
-        McpServer.serving = port
-
-        try waiting.await()
-        finally
-          McpServer.serving = Unset
-          running.cancel()
-
-      . unit
-
-    def stop(): Unit = latch.countDown()
+  // The `mcp` service, which the daemon runs for as long as it lives: Pyrocosm's own, serving
+  // this server at `/mcp` on its port (8092 unless `mcp-port` says another), where the hub
+  // finds it by its advert and answers for it beside every other tool's. The dashboard chains
+  // the service's `answer` after its own assets.
+  val service: McpService = unsafely(McpService(McpServer, 8092))
 
   // The port the `mcp` service is serving on, for `processes`.
-  @volatile
-  var serving: Optional[Int] = Unset
+  def serving: Optional[Int] = service.bound
