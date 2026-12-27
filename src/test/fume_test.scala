@@ -2459,7 +2459,7 @@ object Tests extends Suite(m"Fume tests"):
         val request: Http.Request =
           Http.Request(Http.Post, 1.1, t"localhost".as[Host], t"/mcp", headers, spring)
 
-        val response: Optional[Http.Response] = supervise(McpServer.respond(request))
+        val response: Optional[Http.Response] = supervise(McpServer.service.respond(request))
 
         def text(response: Http.Response): Text = response.body match
           case Http.Body.Fixed(data)     => data.read[Text]

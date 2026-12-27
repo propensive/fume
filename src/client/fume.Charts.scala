@@ -179,15 +179,15 @@ object Charts:
 
       Curve(entry.ref.name, points)
 
-  def benchSeries(data: BarData): List[Series[Text, Chart.Estimate]] =
+  def benchSeries(data: BarData): List[Dataset[Text, Chart.Estimate]] =
     data.slices.map: slice =>
       val estimates = slice.bars.map: bar =>
         (bar.category, Chart.Estimate(bar.mean, bar.lower, bar.upper))
 
-      Series(slice.name, estimates.to[Sequence])
+      Dataset(slice.name, estimates.to[Sequence])
 
-  def stressSeries(curves: List[Curve]): List[Series[Int, Double]] =
-    curves.map: curve => Series(curve.name, curve.points.to[Sequence])
+  def stressSeries(curves: List[Curve]): List[Dataset[Int, Double]] =
+    curves.map: curve => Dataset(curve.name, curve.points.to[Sequence])
 
   // The chart's lettering: Sono, from Google Fonts, at variable width — the face and axis the
   // web front-end sets its labels in — and at the size those labels have on the page, since a
@@ -338,13 +338,13 @@ object Charts:
   private enum Held:
     case Bench
       ( figure: pyrocosm.Figure,
-        chart:  Chart[List[Series[Text, Chart.Estimate]], Bars, Bars.Fit, Bars.Style],
+        chart:  Chart[List[Dataset[Text, Chart.Estimate]], Bars, Bars.Fit, Bars.Style],
         data:   BarData,
         axes:   List[Text] )
 
     case Stress
       ( figure: pyrocosm.Figure,
-        chart:  Chart[List[Series[Int, Double]], Lines, Lines.Fit, Lines.Style],
+        chart:  Chart[List[Dataset[Int, Double]], Lines, Lines.Fit, Lines.Style],
         curves: List[Curve] )
 
   private def figureOf(held: Held): pyrocosm.Figure = held match

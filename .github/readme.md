@@ -22,7 +22,7 @@ fume list -c out.jar --scan             # enumerate them by running each suite's
 fume watch -c out.jar                   # rerun whenever the jar changes
 fume serve                              # serve the dashboard of runs, in the background
 fume serve stop                         # stop serving it
-fume mcp                                # serve the MCP server agents query about runs until Ctrl+C
+fume mcp                                # say where the MCP server agents query about runs is served
 fume run -c out.jar --coverage my.Class # record which tests reach that class's code
 fume run -c out.jar --machine laptop    # run the selection on another machine's fume
 fume run --program suites.js            # run a program's suites, where there is no JVM
@@ -230,8 +230,8 @@ daemon to serve the dashboard from the moment it starts, for as long as it lives
 `fume serve` ever being run — so `serve` in `~/.config/fume/config.tel` keeps a dashboard at
 `http://localhost:8090/fume/` whenever fume is in use. That address is the machine's Pyrocosm
 hub, which serves every Pyrocosm tool's front-end under one origin; `port` serves the dashboard
-on a port of its own as well. Likewise a bare `mcp` serves the MCP server from the daemon's start, on `mcp-port`
-(8092 by default). `fume quit` stops them all.
+on a port of its own as well. The MCP server needs no keyword: the daemon serves it from its
+start, on `mcp-port` (8092 by default). `fume quit` stops them all.
 
 ### Tests over several axes
 
@@ -273,10 +273,10 @@ them through the same model a live run folds into, whenever they are asked for.
 ## Querying runs from an agent
 
 The daemon is an [MCP](https://modelcontextprotocol.io/) server, built on Soundness's
-synesthesia, which an agent queries about runs: `fume mcp` serves it at
-`http://localhost:8092/mcp` until Ctrl+C, `mcp` in a configuration file serves it from the
-daemon's start, and it is also mounted at `/mcp` on the dashboard's port whenever the dashboard
-serves. Claude Code connects with:
+synesthesia, which an agent queries about runs: it is served at `http://localhost:8092/mcp`
+for as long as the daemon lives (`fume mcp` says where), at the machine's Pyrocosm hub,
+`http://localhost:8090/mcp`, with every other Pyrocosm tool's, and at `/mcp` on the dashboard's
+port whenever the dashboard serves. Claude Code connects with:
 
 ```sh
 claude mcp add --transport http fume http://localhost:8092/mcp

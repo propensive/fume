@@ -95,7 +95,7 @@ object ui:
   val List = Subcommand("list", "list the tests and benchmarks on the classpath")
   val Watch = Subcommand("watch", "watch the classpath jars and rerun tests on change")
   val Listen = Subcommand("listen", "run selections sent by fume on other machines until Ctrl+C")
-  val Mcp = Subcommand("mcp", "serve the MCP server agents query about runs until Ctrl+C")
+  val Mcp = Subcommand("mcp", "say where the MCP server agents query about runs is served")
 
   // The classpath holding compiled test suites. Suites on it are discovered ONLY through the
   // `META-INF/services/probably.Suite` index which the beneficence compiler plugin writes;
@@ -244,9 +244,9 @@ object ui:
   val ListenPort =
     Setting[Text](t"listenPort", t"the port on which `fume listen` accepts other machines' runs")
 
-  // The MCP server: `mcp-port` is the port `fume mcp` serves on, and the port the daemon serves
-  // on when a config says `mcp`. `retention` is how many runs the runs directory keeps.
-  val McpPort = Setting[Text](t"mcpPort", t"the port on which `fume mcp` serves the MCP server")
+  // The MCP server: `mcp-port` is the port the daemon serves it on, from its start. `retention`
+  // is how many runs the runs directory keeps.
+  val McpPort = Setting[Text](t"mcpPort", t"the port on which the daemon serves the MCP server")
 
   val Retention =
     Setting[Text](t"retention", t"how many runs to keep in the runs directory; 200 by default")
@@ -345,9 +345,17 @@ object Client uses parasite.threads, surveillance.Watcher:
     given executive: exoskeleton.executives.CompletionsExecutive =
       scala.caps.unsafe.unsafeAssumePure(executives.completionsExecutive)
 
+    // The block given to `standard` is checked as an argument, though `standard` is inline and
+    // expands it in place: it holds the `Cli`, the `Resident` and the `Monitor` which `standard`
+    // is given too, and separation checking refuses that. It is vouched pure, since `standard`
+    // does no more with it than call it.
     cli:
-      Fume.standard:
-        dispatch()
+      val work: Configurator -> Execution =
+        scala.caps.unsafe.unsafeAssumePure: (configurator: Configurator) =>
+          given Configurator = configurator
+          dispatch()
+
+      Fume.standard(work(summon[Configurator]))
 
 // The dispatch is a method rather than the body of the `cli` block: that block runs on a
 // connection's task and may retain only what is durable, a rule the inline body's closures (every
@@ -472,7 +480,7 @@ private def dispatch()
             NoSuites
           else if suites.nil then
             Render.announce(t"no suite on the classpath declares a test the selection admits")
-            Exit.Ok
+            Exit.Ok: Exit
           else if !uncovered.nil then
             uncovered.each(Render.announce(_))
             NoCoverage
@@ -1371,7 +1379,7 @@ private def dispatch()
               ( t"the run did not finish within ${Budget.show(deadline.or(0L))}",
                 FumeBolts(FumeBolts.timedOut) )
 
-            if timedOut() then RunTimedOut else if failures == 0 then Exit.Ok else TestsFailed
+            if timedOut() then RunTimedOut else if failures == 0 then Exit.Ok: Exit else TestsFailed
 
         case _ =>
           Render.announce
@@ -1478,7 +1486,7 @@ private def dispatch()
                     t"$unlisted declarations name their tests only as the suite runs; " +
                       t"`fume list --scan` runs the suites to list them"
 
-                Exit.Ok
+                Exit.Ok: Exit
               else if showAxes || showTags || scan then
                 // A suite that cannot stream its schedule lists as text: ids and paths,
                 // with no tags or axes to show.
@@ -1504,7 +1512,7 @@ private def dispatch()
                     val kind: Text = if test.kind == t"check" then t"test" else test.kind
                     Out.println(t"${test.ref.id}  $kind  ${test.ref.path.join(t"/")}")
 
-                Exit.Ok
+                Exit.Ok: Exit
               else
                 val args: List[Text] = t"--list" :: selectionArgs
 
@@ -1515,7 +1523,7 @@ private def dispatch()
                   case _ =>
                     failed
 
-                if recur(suites, false) then TestsFailed else Exit.Ok
+                if recur(suites, false) then TestsFailed else (Exit.Ok: Exit)
 
           case _ =>
             Render.announce
@@ -1526,54 +1534,34 @@ private def dispatch()
     // `fume watch …` — as `run`, but watch the OUTPUT jars named by `--classpath` (something
     // else does the compiling) and rerun the selection whenever one changes.
 
+    // `fume mcp` — where the MCP server is: the daemon serves it for as long as it lives, so
+    // there is nothing to start.
     case ui.Mcp() :: _ =>
-      val port: Int = ui.McpPort() match
-        case text: Text => safely(text.as[Int]).or(fume.McpServer.service.port)
-        case _          => fume.McpServer.service.port
-
       execute:
         given Stdio = summon[Invocation].stdio
-        import probates.cancelProbate
 
-        val stdio: Stdio = summon[Stdio]
-        val tty: Boolean = summon[Resident].cliInput == ethereal.Terminus.Terminal
-        val aborted: Atomic[Boolean] = Atomic(false)
+        // The service is started with the daemon, which the first invocation may have only
+        // just done: its port is waited for briefly before it is said not to be served.
+        def port(tries: Int): Optional[Int] = fume.McpServer.service.bound match
+          case port: Int =>
+            port
 
-        trap:
-          case profanity.Signal(Interrupt.Int, _, _, _) =>
-            aborted() = true
-            Signal.Response.Accept
+          case _ =>
+            if tries == 0 then Unset else
+              snooze(0.1*Second)
+              port(tries - 1)
 
-        // The runs directory is located from this invocation's environment, for the
-        // server's sake: it serves outside any invocation.
-        Runs.locate()
-        Render.announce(t"serving MCP at http://localhost:$port/mcp (Ctrl+C to stop)")
+        port(20) match
+          case port: Int =>
+            Render.announce(t"serving MCP at http://localhost:$port/mcp while the daemon runs")
 
-        val stopped: Atomic[Boolean] = Atomic(false)
+            Render.announce:
+              t"the machine's Pyrocosm hub serves it with every tool's, at its own /mcp"
 
-        // The task may retain only what is durable, which the invocation's configurator is not;
-        // the server reads the daemon's configuration, which outlives every client, so the run
-        // is vouched pure for the task, as pyrocosm's `Tool` does for the services it launches.
-        val serve: () -> Unit =
-          scala.caps.unsafe.unsafeAssumePure:
-            () => Fume.run(fume.McpServer.service, port)
+          case _ =>
+            Render.announce(t"the MCP server is not being served: its port could not be taken")
 
-        async:
-          try serve() finally stopped() = true
-
-        val input: Live.Input = Live.Input(aborted)
-
-        def loop(): Unit =
-          if tty then while stdio.in.available() > 0 do input.offer(stdio.in.read())
-
-          if !aborted() && !stopped() then
-            snooze(0.25*Second)
-            loop()
-
-        loop()
-        fume.McpServer.service.stop()
-        Render.announce(t"the MCP server has stopped")
-        Exit.Ok
+        Exit.Ok: Exit
 
     // `fume listen [--listen-port]` — accept runs from controllers on other machines until
     // Ctrl+C, as the daemon does for as long as it lives when a config says `listen`. The
@@ -1620,7 +1608,7 @@ private def dispatch()
             Attend.until(stopped())(())
             fume.Worker.service.stop()
             Render.announce(t"the listener has stopped")
-            Exit.Ok
+            Exit.Ok: Exit
 
           case _ =>
             Render.announce

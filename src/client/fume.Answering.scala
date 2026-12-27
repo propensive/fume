@@ -147,4 +147,4 @@ object Answering extends McpServer.Answers:
   def fallback(request: Http.Request): Optional[Http.Response] =
     Assets.serve(request) match
       case response: Http.Response => response
-      case _                       => McpServer.answer(request)
+      case _                       => McpServer.service.answer(request)

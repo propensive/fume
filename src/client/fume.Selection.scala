@@ -80,7 +80,7 @@ object Selection:
       if flag.contains(t"=") then (flag.after(flag.offsetOf("=").or(Prim)), next)
       else next match
         case operand :: tail => (operand, tail)
-        case _               => (Unset, Nil)
+        case _               => (Unset, Nil: List[Text])
 
     def named(flag: Text, long: Text, short: Text): Boolean =
       flag == t"--$long" || flag.starts(t"--$long=") || flag == t"-$short"

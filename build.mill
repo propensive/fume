@@ -19,7 +19,7 @@ object settings:
   // `org.scala-lang` artifact to it, since the pinned libraries name the release each was built
   // with. The fork stays TASTy-compatible across its patch releases, which is what every such
   // pin assumes.
-  val scalaVersion = "3.11.0-f6ace59e7934178b-pro-1.7.0"
+  val scalaVersion = "3.11.0-bbeed1c590c14743-pro-1.9.0"
 
   // This build's version. A release's version is declared once, by its tag: the release
   // (release.sh in propensive/.github) and a snapshot (snapshot.sh) both name it in
@@ -173,6 +173,7 @@ object settings:
     mvn"dev.propensive:pyrocosm-terminal:$pyrocosm",    // its terminal frontend,
     mvn"dev.propensive:pyrocosm-web:$pyrocosm",         // and its web frontend
     mvn"dev.propensive:pyrocosm-cli:$pyrocosm",         // the standard command line (Tool)
+    mvn"dev.propensive:pyrocosm-mcp:$pyrocosm",         // the service an MCP server is served by
     mvn"dev.propensive:pyrocosm-bus:$pyrocosm",         // what a node of the swarm advertises
     mvn"dev.propensive:pyrocosm-swarm:$pyrocosm",       // the swarm, for the machines a run can go to
     mvn"dev.propensive:pyrocosm-remote:$pyrocosm")      // machines, the TLS peer, the channel, blobs
