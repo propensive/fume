@@ -1417,6 +1417,9 @@ private def dispatch()
               else if failures == 0 then Journal.Outcome.Passed
               else Journal.Outcome.Failed
 
+            // The job is left saying how far the run got, which it was last told half a second
+            // ago at most.
+            Journal.progress(journalId, Blocks.progress(model.state(), progress))
             Journal.finish(journalId, outcome, totals)
             Server.close(journalId)
 

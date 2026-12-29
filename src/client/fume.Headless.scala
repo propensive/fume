@@ -168,6 +168,7 @@ object Headless:
         else if failures == 0 then Journal.Outcome.Passed
         else Journal.Outcome.Failed
 
+      Journal.progress(id, Blocks.progress(model.state()))
       Journal.finish(id, outcome, Documenting.totals(model.state()))
     catch case error: Throwable =>
       Journal.finish(id, Journal.Outcome.Aborted, Unset)

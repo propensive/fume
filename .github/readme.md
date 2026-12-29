@@ -347,8 +347,9 @@ shell and the other tools follow as it goes, until `cancel` aborts it. `cancel` 
 in flight in the daemon, by its id, as Ctrl+C would. Beside them are the tools every Pyrocosm
 daemon answers: `daemon`, for what it is and serves, and `jobs` and `job`, for the daemon's jobs,
 among which every run in flight is one. `last` names the newest run wherever a run id is taken.
-`--mcp-port`, or `mcp-port` in a configuration, moves the server from port 8092. The resources `fume://schema` (the JSON Schema of every answer),
-`fume://docs` (the server's documentation, also at [doc/mcp.md](/doc/mcp.md)) and
+`--mcp-port`, or `mcp-port` in a configuration, moves the server from port 8092. The resources
+`fume://schema` (the JSON Schema of every answer), `fume://docs` (the server's documentation,
+also at [doc/mcp.md](/doc/mcp.md)) and
 `fume://runs/latest` describe the rest.
 
 No tool takes an optional parameter, because synesthesia lists every parameter as required and
