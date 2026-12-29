@@ -575,45 +575,6 @@ private def dispatch()
             then Narration.announce
               ( t"the selection reaches ${suites.size} of ${discovered.size} suites" )
 
-            // Ctrl+C at the client arrives here as a trapped SIGINT: the current suite's
-            // event consumption stops, the partial report renders, and no further suite
-            // starts. (The suite's threads — and any measurement JVMs a staged benchmark
-            // has spawned — are cancelled, not awaited.) The run then ends as every
-            // interrupted command does, with `Tool.Aborted`, whatever its tests had made of
-            // themselves by then.
-            val watch: Attend.Watch = Attend.watch()
-
-            // The `--timeout` watchdog, started here so that the deadline bounds everything
-            // the run does: when it passes, it aborts the run just as Ctrl+C would, and
-            // `timedOut` records why. It polls rather than sleeping out the whole deadline,
-            // so that it ends with the run (`settled`) instead of lingering in the daemon.
-            val deadline: Optional[Long] = timeout.let(Budget.parse(_))
-
-            if timeout.present && deadline.absent
-            then Narration.announce
-              ( t"--timeout must be a positive duration such as 90, 45s or 10m; ignoring it" )
-
-            val timedOut: Atomic[Boolean] = Atomic(false)
-            val settled: Atomic[Boolean] = Atomic(false)
-
-            deadline.let: nanos =>
-              val expiry: Instant over Unix = now() + (nanos.toDouble/1e9)*Second
-
-              async:
-                while !settled() && now() < expiry do snooze(0.1*Second)
-
-                if !settled() then
-                  timedOut() = true
-                  watch.interrupt()
-
-              ()
-
-            // What an aborted run's partial report is headed with.
-            def stopped(): Text =
-              if timedOut()
-              then t"timed out after ${Budget.show(deadline.or(0L))}; the partial report follows"
-              else t"aborted; the partial report follows"
-
             // ONE model and ONE board for the whole run: every suite's events fold into the
             // same model, so the progress gauge counts every scheduled test of the run and
             // the report renders once, at the end, grouped by suite.
@@ -677,6 +638,49 @@ private def dispatch()
             // The board this terminal shows, which is the display's where there is a screen
             // for it.
             val screen: Optional[pyrocosm.Board] = if shown then display.let(_.board) else Unset
+
+            // Ctrl+C at the client arrives here as a trapped SIGINT: the current suite's
+            // event consumption stops, the partial report renders, and no further suite
+            // starts. (The suite's threads — and any measurement JVMs a staged benchmark
+            // has spawned — are cancelled, not awaited.) The run then ends as every
+            // interrupted command does, with `Tool.Aborted`, whatever its tests had made of
+            // themselves by then.
+            //
+            // The watch is made once there is a board for it to be given, since a board which
+            // is up has the interrupt as its own: leaving it (Escape, Ctrl+C or Ctrl+D, or the
+            // signal) is told to the watch as the signal is where there is no board.
+            val watch: Attend.Watch = Attend.watch(board = display.let(_.board))
+
+            // The `--timeout` watchdog, started here so that the deadline bounds everything
+            // the run does: when it passes, it aborts the run just as Ctrl+C would, and
+            // `timedOut` records why. It polls rather than sleeping out the whole deadline,
+            // so that it ends with the run (`settled`) instead of lingering in the daemon.
+            val deadline: Optional[Long] = timeout.let(Budget.parse(_))
+
+            if timeout.present && deadline.absent
+            then Narration.announce
+              ( t"--timeout must be a positive duration such as 90, 45s or 10m; ignoring it" )
+
+            val timedOut: Atomic[Boolean] = Atomic(false)
+            val settled: Atomic[Boolean] = Atomic(false)
+
+            deadline.let: nanos =>
+              val expiry: Instant over Unix = now() + (nanos.toDouble/1e9)*Second
+
+              async:
+                while !settled() && now() < expiry do snooze(0.1*Second)
+
+                if !settled() then
+                  timedOut() = true
+                  watch.interrupt()
+
+              ()
+
+            // What an aborted run's partial report is headed with.
+            def stopped(): Text =
+              if timedOut()
+              then t"timed out after ${Budget.show(deadline.or(0L))}; the partial report follows"
+              else t"aborted; the partial report follows"
 
             // The listing pre-pass over every suite: each runs with `--list` on the event
             // protocol, emitting one `TestScheduled` per admitted test — with its real ref,
@@ -846,16 +850,13 @@ private def dispatch()
             def number(suite: Text): Int = numbers(suite).or(0)
 
             // The display's own repaint task: ten times a second at most, whenever events have
-            // marked it, until the run is over. The event consumer only marks. Leaving the
-            // board (Escape, Ctrl+C or Ctrl+D) before then interrupts the run, as the signal
-            // does, and is noticed here.
+            // marked it, until the run is over. The event consumer only marks.
             display.let: display =>
               async:
                 var tick: Int = 0
 
                 while !model.finished do
                   display.repaint(force = tick%10 == 0)
-                  if display.board.aborted then watch.interrupt()
                   tick += 1
                   snooze(0.1*Second)
 
