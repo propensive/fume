@@ -47,6 +47,19 @@ printed on standard error: its progress, a failure after its code (`↯/f.31.3 n
 were found on the classpath`), and a command line it did not understand. So `fume run >
 report.txt` keeps the report and still shows the progress.
 
+The report is printed as every Pyrocosm tool prints one. On a terminal it is drawn in colour, and
+each failed test stands after the table of results with what it recorded beneath it. Piped, or
+run by an agent, it is the same table without colour, and each failed test is also a line on
+standard error which an editor can follow, `<file>:12: error: <test> (<hash>) <what was
+observed>`; under `GITHUB_ACTIONS=true` each is an `::error file=…,line=…::` annotation
+besides. A run ends with its verdict, `PASS` or `FAIL`, and its counts in one sentence, which is
+the same however the report is printed: `2 passed, 0 failed, 0 aspire-passed, 0 aspire-failed, 2
+total`.
+
+`--max-load` holds a run back until the load average has fallen, and says so on standard error
+before its board opens: `waiting for the load average to fall below 2.00`. Ctrl+C ends the wait,
+with status 130.
+
 Fume ends with status 0 when every suite passed, and otherwise with one of these:
 
 | Status | Meaning |
@@ -61,9 +74,11 @@ Fume ends with status 0 when every suite passed, and otherwise with one of these
 | 32 | no test suites were found on the classpath |
 | 33 | the run did not finish within its `--timeout` |
 | 34 | the code named by `--coverage` could not be covered |
+| 130 | the run was interrupted with Ctrl+C, or its board was left before it finished |
 
-Statuses 1 to 31 are the same in every Pyrocosm tool; 32 and above are fume's own. A run
-stopped with Ctrl+C prints its partial report, and ends with 1 if a test had failed by then.
+Statuses 1 to 31, and 130, are the same in every Pyrocosm tool; 32 and above are fume's own. A
+run stopped with Ctrl+C prints its partial report, and ends with 130 whatever its tests had made
+of themselves by then.
 
 The non-flag arguments to `run`, `list` and `watch` are selection terms — 6-hex-digit
 test ids, monikers, name/path globs, and axis constraints (`parser=jacinta,merino`, `N=4..64`,

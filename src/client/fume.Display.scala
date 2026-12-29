@@ -34,49 +34,81 @@ package fume
 
 import soundness.*
 
-import luminosity.darkBrightness
-import themes.solarizedTheme
+import pyrocosm.{Activity, Block}
 
-// Fume's colour palette: the solarized-derived scheme probably's reporting used, now owned by
-// the consumer of the event stream. A singleton, not a `given`: fume renders with exactly one
-// palette, so call sites name `Palette.pass` directly rather than threading a capability-free
-// context parameter through every renderer.
-object Palette extends iridescence.Palette:
-  type Form = Srgb
+// A run's display: Pyrocosm's `Board`, which a terminal shows while the run works and the
+// dashboard shows beside it, fed from the run's model. Events only MARK it; `repaint`, called
+// by a task of its own, rebuilds the board's content and progress from the model when
+// something has changed since the last paint, so the thread consuming the run's events never
+// renders, and a burst of events costs one repaint. What is Fume's own is what the board is
+// painted with: the rows kept between paints, the dashboard's charts, and how its readers
+// have turned the run's tests.
+final class Display(model: Model, val title: Text, progress0: Optional[Progress] = Unset):
+  val board: pyrocosm.Board = pyrocosm.Board(title)
 
-  private val theme: Theme = summon[Theme]
+  private val charts: Charts = Charts()
+  private val memo: Blocks.RowMemo = Blocks.RowMemo()
 
-  val background:  Color in Srgb = theme.background.to[Srgb]
-  val foreground:  Color in Srgb = theme.foreground.to[Srgb]
+  // How the dashboard's readers have turned the run's tests over several axes: the web
+  // results', and the finished report's, layouts. The terminal's are always as declared.
+  private val rotator: Rotator = Rotator()
 
-  private val yellow: Color in Srgb = theme.spectrum.yellow.to[Srgb]
-  private val red:    Color in Srgb = theme.spectrum.red.to[Srgb]
-  private val blue:   Color in Srgb = theme.spectrum.blue.to[Srgb]
+  // What the run waits for before it begins, shown in place of its progress while it waits.
+  @scala.caps.unsafe.untrackedCaptures
+  @volatile
+  private var held: Optional[Activity] = Unset
 
-  val warning:     Color in Srgb = yellow
-  val critical:    Color in Srgb = theme.spectrum.magenta.to[Srgb]
-  val benchmark:   Color in Srgb = theme.spectrum.cyan.to[Srgb]
-  val mixed:       Color in Srgb = blue
-  val informative: Color in Srgb = blue
-  val cold:        Color in Srgb = mix(yellow, red, 0.2)
-  val warm:        Color in Srgb = mix(yellow, red, 0.5)
-  val hot:         Color in Srgb = mix(yellow, red, 0.8)
-  val accented:    Color in Srgb = theme.spectrum.cyan.to[Srgb]
-  val highlight:   Color in Srgb = accent(yellow)
-  val pass:        Color in Srgb = theme.spectrum.green.to[Srgb]
-  val fail:        Color in Srgb = red
-  val green:       Color in Srgb = theme.spectrum.green.to[Srgb]
-  val aspirePass:  Color in Srgb = mix(green, theme.spectrum.cyan.to[Srgb], 0.5)
-  val aspireFail:  Color in Srgb = subdue(yellow, 0.5)
-  val detail:      Color in Srgb = blue
-  val subdued:     Color in Srgb = subdue(theme.foreground.to[Srgb], 0.5)
+  def figures: Ledger[Text, pyrocosm.Figure] = charts.figures
 
-  // The unfilled part of a bar, as a solid BACKGROUND colour. A quarter of the way from the
-  // terminal's background to `subdued`, which is what a `░` cell of `subdued` averages out to
-  // — so a bar drawn as solid track reads the same as one drawn with light-shade characters,
-  // but a partial eighth-block glyph can sit on it without a sliver of bare terminal
-  // background showing through between the fill and the track.
-  val track:       Color in Srgb = mix(background, subdued, 0.25)
-  val unaccented:  Color in Srgb = subdued
-  val positive:    Color in Srgb = pass
-  val negative:    Color in Srgb = fail
+  // The results as the terminal has them, and again for the dashboard, with its charts above
+  // their tables (`Board#web`).
+  def results: Sequence[Block] = board.content()
+  def webResults: Sequence[Block] = board.web()
+
+  // Marks the display, or paints it now when forced: the final state must always be shown.
+  def refresh(force: Boolean = false): Unit = if force then repaint(force = true) else board.mark()
+
+  // Paints if anything has been marked since the last paint, or when forced: the repaint task
+  // forces one every second, so a time-left estimate ticks while the run is quiet.
+  def repaint(force: Boolean = false): Unit = board.repaint(force)(paint())
+
+  // Holds the run's progress at `activity`, or lets it go again.
+  def hold(activity: Optional[Activity]): Unit =
+    held = activity
+    repaint(force = true)
+
+  private def paint(): (Sequence[Block], Sequence[Activity]) = synchronized:
+    val state = model.state()
+    val document = Documenting.document(state)
+    val content: Sequence[Block] = Blocks.board(state, document, memo = memo)
+
+    // The web results, and the charts they carry, only while a dashboard can show them; laid
+    // out as their tests have been turned, which is another document only once one has been.
+    if Server.serving then
+      val rotations: Rotations = rotator.rotations
+      val figures = charts.refresh(state, rotations)
+
+      val turned =
+        if rotations == Rotations.none then document else Documenting.document(state, rotations)
+
+      board.web() = Blocks.board(state, turned, figures, memo, rotator)
+
+    (content, Sequence(held.or(Blocks.progress(state, progress0))))
+
+  // Turns the test `action` is the button of, if it is one of this display's; the results are
+  // the same until they are next painted, or reported.
+  def turn(action: pyrocosm.Action): Boolean = rotator.press(action)
+
+  // Whether any test of the run can be turned: whether the finished report might change.
+  def turnable: Boolean = Documenting.turnable(model.state())
+
+  // The finished run's report for the dashboard — its results table, its groups under their
+  // charts, laid out as their tests have been turned, and whatever follows them.
+  def report(extra: List[Block]): List[Block] = synchronized:
+    val state = model.state()
+    val rotations: Rotations = rotator.rotations
+    val document = Documenting.document(state, rotations)
+    Blocks.document(document, charts.refresh(state, rotations), rotator) + extra
+
+  // The run's progress so far, for the dashboard's card of it.
+  def activity: Optional[Activity] = board.activity

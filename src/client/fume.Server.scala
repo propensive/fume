@@ -37,8 +37,8 @@ import soundness.*
 import dysasymptotics.linearSize
 import pyrocosm.Machine
 import pyrocosm.WebService
-import pyrocosm.{Action, Activity, Audience, Block, Event, Hints, Inline, Interface, Panel, Tone}
-import pyrocosm.{Tool, hints}
+import pyrocosm.{Action, Actions, Activity, Audience, Block, Event, Hints, Inline, Interface}
+import pyrocosm.{Panel, Tone, Tongue, Tool, hints}
 
 // The runs the daemon has seen, for the web front-end: the board of every suite in flight,
 // and the final blocks of every suite that has finished, kept for the runs the journal
@@ -49,7 +49,7 @@ object Server:
   // that the report can be laid out again; `extra` is what follows the board's own blocks.
   // `version` counts the layouts it has had, which is how a dashboard knows to show it again.
   final class Finished
-    ( val suite: Text, blocks0: List[Block], board: Optional[fume.Board], extra: List[Block] ):
+    ( val suite: Text, blocks0: List[Block], board: Optional[Display], extra: List[Block] ):
 
     @scala.caps.unsafe.untrackedCaptures
     @volatile
@@ -81,7 +81,7 @@ object Server:
   // what makes two of them change together.
   private val mutex: Mutex = Mutex()
 
-  private val boards: Registry.Shared[Text, fume.Board] = Registry.Shared()
+  private val boards: Registry.Shared[Text, Display] = Registry.Shared()
 
   // A run's finished suites, the newest first: `done` gives them in the order they finished.
   private val finished: Registry.Shared[Text, List[Finished]] = Registry.Shared()
@@ -100,12 +100,12 @@ object Server:
   def withdraw(service: Text): Unit = mutex { services0(_.discard(service)) }
   def services: List[(Text, Int)] = mutex(services0(_.snapshot())).to[List]
 
-  def attach(run: Text, board: fume.Board): Unit = mutex { boards(_.put(run, board)) }
+  def attach(run: Text, board: Display): Unit = mutex { boards(_.put(run, board)) }
 
   // A suite of the run has finished: its board's last report is kept for the dashboard, and
   // the board with it if the report has anything to turn.
-  def detach(run: Text, suite: Text, board: fume.Board, extra: List[Block]): Unit =
-    val kept: Optional[fume.Board] = if board.turnable then board else Unset
+  def detach(run: Text, suite: Text, board: Display, extra: List[Block]): Unit =
+    val kept: Optional[Display] = if board.turnable then board else Unset
     finish(run, Finished(suite, board.report(extra), kept, extra))
 
   // A suite finished with nobody serving a dashboard to show its report on.
@@ -126,7 +126,7 @@ object Server:
 
     live || done(run).exists(_.turn(action))
 
-  def board(run: Text): Optional[fume.Board] = mutex(boards(_.probe(run, Unset)))
+  def board(run: Text): Optional[Display] = mutex(boards(_.probe(run, Unset)))
   def done(run: Text): List[Finished] = mutex(finished(_.probe(run, Unset))).or(Nil).reverse
 
   def open(run: Text, model: Model): Unit = mutex { models(_.put(run, model)) }
@@ -147,28 +147,20 @@ object Server:
 // own the hub reaches it by; a `port` in a config serves it on that port too. `fume serve`
 // remains the interactive way to serve it, from a terminal.
 object Dashboard:
-  // The host's zone, for a run's time of day. Aviation has no notion of a system default, so
-  // the JVM is asked for its name; UTC if aviation does not know it.
-  private lazy val timezone: Timezone =
-    safely(Timezone(java.time.ZoneId.systemDefault.nn.getId.nn.tt)).or(tz"UTC")
-
   // Where the dashboard on `port` is found.
   def address(port: Int): Text = Fume.address(port)
 
   // A run in the list of runs: one mark, for how it stands — in flight, passed, failed, or
   // stopped short — and its name, which is its record's, with what else is worth knowing of
-  // it in a note beneath, set smaller. The selected run's name is strong, and in the accent.
-  def title(record: RunRecord, selected: Boolean): List[Inline] =
+  // it in a note beneath, set smaller. The selected run is its item's to say (`selected`), and
+  // each renderer's to draw.
+  def title(record: RunRecord): List[Inline] =
     val standing: Inline = record.outcome.lay(Inline.glyph(Tone.Accent, pyrocosm.Glyph.Running)):
       case RunRecord.passed => Inline.glyph(Tone.Success, pyrocosm.Glyph.Check)
       case RunRecord.failed => Inline.glyph(Tone.Failure, pyrocosm.Glyph.Cross)
       case _                => Inline.glyph(Tone.Warning, pyrocosm.Glyph.Warning)
 
-    val name: Inline =
-      if selected then Inline.Toned(Tone.Accent, List(Inline.Strong(Inline.text(record.name))))
-      else Inline.Textual(record.name)
-
-    List(standing, Inline.Textual(t" "), name)
+    List(standing, Inline.Textual(t" "), Inline.Textual(record.name))
 
   // The note beneath a run's name, its parts separated by a dot: `when` it started; how it
   // went — its tests' count, or how many of them failed, or, for a run with no totals, the
@@ -181,10 +173,10 @@ object Dashboard:
     ( record: RunRecord,
       when:   Text,
       host:   Text,
-      locale: Locale[Phrases.Spoken] = Phrases.english )
+      locale: Locale[Tongue.Chrome] = Tongue.english )
   :   List[Inline] =
 
-    given Locale[Phrases.Spoken] = locale
+    given Locale[Tongue.Chrome] = locale
     def count(number: Int): Text = Figures.grouped(number)
 
     val result: Text = record.totals.lay(outcome(record.outcome, locale)): totals =>
@@ -215,8 +207,8 @@ object Dashboard:
 
   // The word for how a run stands: one of the outcomes a record knows, in the reader's
   // language, or whatever else a record says, as it says it; `running`, while it says nothing.
-  def outcome(recorded: Optional[Text], locale: Locale[Phrases.Spoken] = Phrases.english): Text =
-    given Locale[Phrases.Spoken] = locale
+  def outcome(recorded: Optional[Text], locale: Locale[Tongue.Chrome] = Tongue.english): Text =
+    given Locale[Tongue.Chrome] = locale
 
     recorded.lay(Phrases.running()):
       case RunRecord.passed => Phrases.passed()
@@ -226,10 +218,10 @@ object Dashboard:
 
   // A finished run's totals, as a sentence of the reader's language around the two figures,
   // each of which is a numeral where it stands in the sentence.
-  def tally(passed: Int, failed: Int, locale: Locale[Phrases.Spoken] = Phrases.english)
+  def tally(passed: Int, failed: Int, locale: Locale[Tongue.Chrome] = Tongue.english)
   :   List[Inline] =
 
-    given Locale[Phrases.Spoken] = locale
+    given Locale[Tongue.Chrome] = locale
     val first: Text = t"\u0001"
     val second: Text = t"\u0002"
 
@@ -256,29 +248,20 @@ object Dashboard:
   // Served until `stop`, as every tool's web front-end is (`WebService`): the dashboard is
   // rebuilt a few times a second by the ticker, for as long as the front-end runs, exactly as
   // the interactive `fume serve` loop rebuilds it. The MCP server answers `/mcp` on the
-  // dashboard's port too, so one address serves both.
+  // dashboard's port too, so one address serves both. A run asks whether a dashboard is being
+  // served before it builds a board for one, and the daemon's services are told of it for as
+  // long as it is, which is what the service's start and stop are heard for.
+  //
+  // Each tab's dashboard is built for whoever opened it, and says Fume's own words in the
+  // first of their languages it has.
   val web: Tool.Web =
-    // Each tab's dashboard is built for whoever opened it, and says Fume's own words in the
-    // first of their languages it has.
-    val service: Tool.Web = WebService.attending(fallback = Answering.fallback):
+    WebService.attending
+      ( fallback = Answering.fallback,
+        started  = (port: Int) => { Server.serving = true; Server.announce(t"dashboard", port) },
+        stopped  = () => { Server.serving = false; Server.withdraw(t"dashboard") } ):
       (audience: Audience) =>
-        val dashboard =
-          Dashboard(Phrases.locale(pyrocosm.Tongue.choose(audience.languages, Phrases.spoken)))
-
+        val dashboard: Dashboard = Dashboard(audience.locale())
         WebService.Session(dashboard.interface, dashboard.handle, () => dashboard.refresh())
-
-    new Tool.Web:
-      def port: Int = 0
-
-      def serve(port: Int)(using Monitor, Probate): Unit =
-        Server.serving = true
-        Server.announce(t"dashboard", port)
-
-        try service.serve(port) finally
-          Server.serving = false
-          Server.withdraw(t"dashboard")
-
-      def stop(): Unit = service.stop()
 
 // The dashboard: the journal's runs to choose from, and the chosen run's report, live while it
 // runs. Rebuilt from the journal and the registry a few times a second; each cell is assigned
@@ -286,19 +269,15 @@ object Dashboard:
 // list of runs, how each stands, when it started, the panels' empty states — are said in its
 // reader's language (`locale`); a run's report is the board's, laid out once for every reader
 // and for the terminal, and is not.
-final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
-  private given Locale[Phrases.Spoken] = locale
-  private val mutex: Mutex = Mutex()
+final class Dashboard(locale: Locale[Tongue.Chrome] = Tongue.english):
+  private given Locale[Tongue.Chrome] = locale
 
   // The action selecting each run, by run id, made as the run first appears.
-  private val actions: Registry.Shared[Text, Action] = Registry.Shared()
+  private val actions: Actions.Keyed[Text] = Actions.Keyed((run: Text) => t"run-$run")
 
   @scala.caps.unsafe.untrackedCaptures
   @volatile
   private var selected: Optional[Text] = Unset
-
-  @scala.caps.unsafe.untrackedCaptures
-  private var lastRuns: Sequence[Block] = Sequence()
 
   @scala.caps.unsafe.untrackedCaptures
   private var lastLive: AnyRef | Null = null
@@ -312,24 +291,17 @@ final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
   @scala.caps.unsafe.untrackedCaptures
   private var lastRun: Optional[Text] = Unset
 
-  @scala.caps.unsafe.untrackedCaptures
-  private var lastActivities: List[Activity] = Nil
-
   val runs: pyrocosm.Live[Sequence[Block]] =
     pyrocosm.Live(Sequence(Block.paragraph(Phrases.noRuns())))
 
   val content: pyrocosm.Live[Sequence[Block]] =
     pyrocosm.Live(Sequence(Block.paragraph(Phrases.selectRun())))
 
-  private def action(run: Text): Action = mutex:
-    actions(_.establish(run)(Action(t"run-$run")))
-
   // A press is of a run in the list, which selects it, or of the button beside a test over
   // several axes in the report being shown, which turns that test in that run (`Rotations`).
   def handle(event: Event): Unit = event match
     case Event.Pressed(action) =>
-      val known: List[(Text, Action)] = mutex(actions(_.snapshot())).to[List]
-      val found: Optional[Text] = known.seek(_(1) == action).let(_(0))
+      val found: Optional[Text] = actions.key(action)
 
       found.or(selected.let { run => if Server.turn(run, action) then run else Unset }).let: run =>
         selected = run
@@ -338,19 +310,10 @@ final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
     case _ =>
       ()
 
-  // When a run started: relative to now within the hour — "just now", "5 minutes ago" — and
-  // as a time of day beyond it. The dashboard is rebuilt a few times a second, so a relative
-  // time keeps current.
-  private def when(started: Instant over Unix): Text =
-    val minutes: Long = ((now() - started).value/60.0).toLong
-
-    if minutes < 1L then Phrases.justNow()
-    else if minutes == 1L then Phrases.minuteAgo()
-    else if minutes < 60L then Phrases.minutesAgo(minutes.toString.tt)()
-    else
-      import calendars.gregorianCalendar
-      import timeFormats.railwayTimeFormat
-      (started in Dashboard.timezone).time.show
+  // When a run started, in the reader's language: relative to now within the hour, and as a
+  // time of day, or a date, beyond it (`Timing.ago`). The dashboard is rebuilt a few times a
+  // second, so a relative time keeps current.
+  private def when(started: Instant over Unix): Text = pyrocosm.Timing.ago(started, locale)
 
   // What a run is called: its record's name, which no suite starting or finishing changes.
   private def nameOf(run: Journal.Run): Text = run.record.name
@@ -366,14 +329,15 @@ final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
       board.lay(Inline.text(Phrases.starting())): activity =>
         activity.title + List(Inline.Textual(t" · ")) + activity.state
 
-    val destination: Inline.Destination = Inline.Destination.Internal(action(run.id))
+    val destination: Inline.Destination = Inline.Destination.Internal(actions(run.id))
     Activity(run.id, Inline.text(nameOf(run)), status, destination, state)
 
   private def runItem(run: Journal.Run): Block.Item =
-    val title: List[Inline] = Dashboard.title(run.record, selected == run.id)
+    val title: List[Inline] = Dashboard.title(run.record)
     val host: Text = Machine.Identity.local.hostname
     val note: List[Inline] = Dashboard.note(run.record, when(run.record.started), host, locale)
-    Block.Item(List(Block.Paragraph(title)), action(run.id), note = note)
+    val chosen: Boolean = selected == run.id
+    Block.Item(List(Block.Paragraph(title)), actions(run.id), note = note, selected = chosen)
 
   // Whether two references are the same object, or both absent: how a board's published blocks
   // are known to be unchanged without comparing them.
@@ -395,23 +359,19 @@ final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
       if items.nil then Sequence(Block.paragraph(Phrases.noRuns()))
       else Sequence(Block.Listing(false, items))
 
-    if listing != lastRuns then
-      lastRuns = listing
-      runs() = listing
+    runs.settle(listing)
 
     // Every run in flight is a card in the masthead, and gone once it finishes.
     val activities: List[Activity] = active.map(activityOf)
 
-    if activities != lastActivities then
-      lastActivities = activities
-      interface.activities() = activities.to[Sequence]
+    interface.activities.settle(activities.to[Sequence])
 
     selected.let: run =>
       val board = Server.board(run)
       val finished = Server.done(run)
 
       val live: AnyRef | Null = board.lay(null: AnyRef | Null): board =>
-        board.webResults() match
+        board.webResults match
           case results: AnyRef => results
           case _               => null
 
@@ -433,7 +393,7 @@ final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
           Block.Heading(2, Inline.text(entry.suite)) :: entry.blocks
 
         val current: List[Block] = board.lay(Nil: List[Block]): board =>
-          Block.Heading(2, Inline.text(board.title)) :: board.webResults().to[List]
+          Block.Heading(2, Inline.text(board.title)) :: board.webResults.to[List]
 
         // A finished run's report opens with its outcome and totals; a run in flight has its
         // card in the masthead instead.

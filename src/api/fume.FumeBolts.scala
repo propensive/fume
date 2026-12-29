@@ -52,7 +52,7 @@ object FumeBolts:
     apply(remote, 2).carrying(fulminate.Bolt.parse(code))
 
   // The API's one error is `Api.Error`, `↯/f.29.1`. The client's are failures it reports other
-  // than through an error type, each printed after its code's label (`Render.announce`): a
+  // than through an error type, each printed after its code's label (`Narration.announce`): a
   // worker's rejection of a run, which it sends to the controller; a machine which is neither
   // on the swarm nor declared; a classpath with no suites; a suite's event schema which is not
   // fume's; an event consumer which failed; a suite a worker could not stream; a connection to
