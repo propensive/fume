@@ -101,7 +101,7 @@ object Api:
       id: Text,
       @memo(t"the working directory `fume` was invoked from")
       workspace: Text,
-      @memo(t"who launched the run: `human`, `claude`, `codex`, or `remote` for another fume")
+      @memo(t"who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote`, `mcp`")
       invoker: Text,
       @memo(t"the machine the suites ran on")
       machine: Text,
@@ -351,7 +351,7 @@ object Api:
       tests: Int )
 
   case class Service
-    ( @memo(t"`dashboard`, `listener` or `mcp`") name: Text,
+    ( @memo(t"`serve`, which is the dashboard, `listen` or `mcp`") name: Text,
       @memo(t"the port it serves on") port: Int )
 
   case class ActiveTest
@@ -481,6 +481,14 @@ object Api:
           t"Daemon"        -> of[Daemon],
           t"Processes"     -> of[Processes] )
 
+    // What the tools every Pyrocosm daemon answers are answered with (`daemon`, `jobs`, `job`):
+    // each under its own name, or, where a type above has that name already, the name after
+    // `Pyrocosm`.
+    val names: List[Text] = types.map(_(0))
+
+    val shared: List[(Text, JsonSchema)] = pyrocosm.McpServer.schemas.map: (name, schema) =>
+      (if names.has(name) then t"Pyrocosm$name" else name) -> schema
+
     JsonSchema.Object
       ( description = t"The types fume $version answers MCP tool calls with, by name",
-        properties  = types.to[Map] )
+        properties  = (types + shared).to[Map] )

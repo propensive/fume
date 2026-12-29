@@ -258,7 +258,8 @@ object Tests extends Suite(m"Fume tests"):
 
     def start(scheduled: List[Text], selection: List[Text] = Nil): Text =
       Journal.start
-        ( t"/work/project", t"1", Invoker.Human, List(t"out.jar"), selection, scheduled, t"here" )
+        ( t"/work/project", t"1", RunRecord.human, List(t"out.jar"), selection, scheduled, t"here" )
+        ( () => () )
 
     test(m"a started run is entered in the active ledger"):
       val id = start(List(t"a.Tests"), List(t"kind:bench"))
@@ -274,6 +275,88 @@ object Tests extends Suite(m"Fume tests"):
         Journal.completed.seek(_.id == id).let(_.record.outcome) )
 
     . assert(_ == (false, t"passed"))
+
+    // A run is a job of the daemon's registry from its start to its end, under its own id.
+    test(m"a run in flight is a running job, named as the run is and asked for by its invoker"):
+      val id = start(List(t"j.Tests"))
+
+      val job: Optional[(Boolean, Text, Text)] =
+        pyrocosm.Jobs.shared(id).let: job => (job.running, Inline.plain(job.title), job.invoker)
+
+      Journal.finish(id, Journal.Outcome.Passed, Unset)
+      job
+
+    . assert(_ == (true, t"project", t"human"))
+
+    test(m"a finished run's job has ended as the run did"):
+      def ended(outcome: Journal.Outcome): Optional[Text] =
+        val id = start(List(t"k.Tests"))
+        Journal.finish(id, outcome, Unset)
+        pyrocosm.Jobs.shared(id).let(_.outcome).let(_.word)
+
+      List
+        ( ended(Journal.Outcome.Passed), ended(Journal.Outcome.Failed),
+          ended(Journal.Outcome.Aborted), ended(Journal.Outcome.TimedOut) )
+
+    . assert(_ == List(t"succeeded", t"failed", t"cancelled", t"timed-out"))
+
+    test(m"a run in flight is called off by its job, and a finished one is not"):
+      val called: Atomic[Int] = Atomic(0)
+
+      val id: Text =
+        Journal.start
+          ( t"/work/project", t"1", RunRecord.human, List(t"out.jar"), Nil, List(t"l.Tests"),
+            t"here" )
+          ( () => called() = called() + 1 )
+
+      val during: Boolean = Journal.cancel(id)
+      Journal.finish(id, Journal.Outcome.Aborted, Unset)
+      (during, Journal.cancel(id), called())
+
+    . assert(_ == (true, false, 1))
+
+    test(m"a run's progress is its job's, with the caption and the verdict as its state"):
+      val id = start(List(t"m.Tests"))
+
+      val activity: pyrocosm.Activity =
+        pyrocosm.Activity
+          ( t"progress", Inline.text(t"3/4"), pyrocosm.Status.Fraction(0.75),
+            state = List(Inline.Textual(t"green so far")) )
+
+      Journal.progress(id, activity)
+
+      val job: Optional[(pyrocosm.Status, Text)] =
+        pyrocosm.Jobs.shared(id).let: job => (job.status, Inline.plain(job.state))
+
+      Journal.finish(id, Journal.Outcome.Passed, Unset)
+      job
+
+    . assert(_ == (pyrocosm.Status.Fraction(0.75), t"3/4 · green so far"))
+
+    test(m"a run given a reserved id is entered under it"):
+      val reserved: Text = Runs.id(now())
+
+      val id: Text =
+        Journal.start
+          ( t"/work/project", t"1", RunRecord.human, List(t"out.jar"), Nil, List(t"n.Tests"),
+            t"here", reserved = reserved )
+          ( () => () )
+
+      Journal.finish(id, Journal.Outcome.Passed, Unset)
+      (id == reserved, Runs.read(reserved).let(_.id) == reserved)
+
+    . assert(_ == (true, true))
+
+    // The gauge of a board whose run is a job has the job's id, so the run is shown once.
+    test(m"a display's gauge has its board's job's id, and `progress` where it has none"):
+      def gauge(board: Optional[pyrocosm.Board]): Optional[Text] =
+        val display = fume.Display(Model(), t"A", Unset, board)
+        display.refresh(force = true)
+        display.activity.let(_.id)
+
+      (gauge(pyrocosm.Board(t"A", job = t"run-1")), gauge(Unset))
+
+    . assert(_ == (t"run-1", t"progress"))
 
     test(m"each suite's verdict is recorded against its run"):
       val id = start(List(t"c.Tests", t"d.Tests"))
@@ -339,43 +422,61 @@ object Tests extends Suite(m"Fume tests"):
 
     test(m"a run under Codex is detected from CODEX_SANDBOX"):
       given Environment = name => if name == t"CODEX_SANDBOX" then t"1" else Unset
-      Invoker.detect
+      Invokers.detect
 
-    . assert(_ == Invoker.Codex)
+    . assert(_ == RunRecord.codex)
 
     test(m"a run under Claude Code is detected from CLAUDECODE"):
       given Environment = name => if name == t"CLAUDECODE" then t"1" else Unset
-      Invoker.detect
+      Invokers.detect
 
-    . assert(_ == Invoker.Claude)
+    . assert(_ == RunRecord.claude)
 
     test(m"a run is a human's unless a variable is set to 1"):
       given Environment = name => if name == t"CLAUDECODE" then t"0" else Unset
-      Invoker.detect
+      Invokers.detect
 
-    . assert(_ == Invoker.Human)
+    . assert(_ == RunRecord.human)
+
+    // Who ran the command is Pyrocosm's to say, so a workflow's run is recorded as one.
+    test(m"a run in a GitHub Actions workflow is detected from GITHUB_ACTIONS"):
+      given Environment = name => if name == t"GITHUB_ACTIONS" then t"true" else Unset
+      Invokers.detect
+
+    . assert(_ == RunRecord.githubActions)
+
+    test(m"a word no fume wrote for who launched a run is read as a human's"):
+      (Invokers.of(t"robot"), Invokers.of(t"mcp"))
+
+    . assert(_ == (RunRecord.human, RunRecord.mcp))
 
     // The build puts `res/` on the client's classpath, so each agent's icon is a resource,
     // and is given to a page as the SVG which draws it.
     test(m"Claude's icon is drawn from the classpath"):
-      Invoker.Claude.drawing.let(_.starts(t"<svg"))
+      import Invokers.drawing
+      pyrocosm.Invoker.Claude.drawing.let(_.starts(t"<svg"))
 
     . assert(_ == true)
 
     test(m"the MCP logo is drawn from the classpath, for runs launched through the server"):
-      (Invoker.of(t"mcp").drawing.let(_.starts(t"<svg")), Invoker.of(t"mcp").icon)
+      (Invokers.drawing(t"mcp").let(_.starts(t"<svg")), Invokers.icon(t"mcp"))
 
     . assert(_ == (true, t"mcp"))
 
     test(m"Codex's icon is drawn from the classpath"):
-      Invoker.Codex.drawing.let(_.starts(t"<svg"))
+      import Invokers.drawing
+      pyrocosm.Invoker.Codex.drawing.let(_.starts(t"<svg"))
 
     . assert(_ == true)
 
-    test(m"a human and another fume have no icon to draw"):
-      (Invoker.Human.drawing, Invoker.Remote.drawing)
+    test(m"a human, a workflow and another fume have no icon to draw"):
+      import Invokers.drawing
 
-    . assert(_ == (Unset, Unset))
+      ( pyrocosm.Invoker.Human.drawing,
+        pyrocosm.Invoker.GithubActions.drawing,
+        Invokers.drawing(RunRecord.remote) )
+
+    . assert(_ == (Unset, Unset, Unset))
 
     test(m"the load gate's gauge is empty where the wait begins and full at the target"):
       List(Load.nearness(8.0, 8.0, 1.0), Load.nearness(8.0, 1.0, 1.0), Load.nearness(8.0, 0.5, 1.0))
@@ -434,10 +535,10 @@ object Tests extends Suite(m"Fume tests"):
 
     . assert(_ == t"0.000000001")
 
-    test(m"budgets render in seconds below a minute and minutes above"):
-      List(Budget.show(12_300_000_000L), Budget.show(246_000_000_000L))
+    test(m"budgets render as every Pyrocosm tool renders a length of time"):
+      List(Budget.show(12_300_000_000L), Budget.show(246_000_000_000L), Budget.show(420_000_000L))
 
-    . assert(_ == List(t"12.3s", t"4m06s"))
+    . assert(_ == List(t"12s", t"4m 6s", t"420ms"))
 
     test(m"flags lower to wire terms: kinds, tags, axes, exclusions, then terms"):
       Selection.lower
@@ -1099,7 +1200,7 @@ object Tests extends Suite(m"Fume tests"):
 
       // A failure as the board receives it: the details recorded for one failed test.
       def failed(details: TestEvent*): Doc.Document =
-        Doc.Document(Nil, Doc.Totals.zero, Nil, List((testA1, details.to(List))), Nil, false)
+        Doc.Document(Nil, Doc.Totals.zero, Nil, List((testA1, details)), Nil, false)
 
       val dissected: TestEvent.DetailDissection =
         TestEvent.DetailDissection
@@ -1150,7 +1251,7 @@ object Tests extends Suite(m"Fume tests"):
           ( List(Doc.SummaryRow(Doc.Status.Fail, placed, 1, 0L, 0L, 0L)),
             Doc.Totals(0, 1, 0, 0, List(Doc.Status.Fail)),
             Nil,
-            List((placed, details.to(List))),
+            List((placed, details)),
             Nil,
             false )
 
@@ -1317,6 +1418,28 @@ object Tests extends Suite(m"Fume tests"):
       val observations: List[RunRecord.Suite] =
         List(observed(t"a.Tests", 120, 4000L), observed(t"b.Tests", 30, 1000L))
 
+      // A forecast file was named by a SHA-256 digest of its classpath before it was named by
+      // a Blake3 one: what an earlier Fume kept is read, and what is learnt is added to it.
+      test(m"a forecast an earlier fume kept under its former name is still read"):
+        val directory = forecastDirectory()
+        Forecasts.former(directory, classpath).write(t"a.Tests\t7\t250\n")
+        val former = Forecasts.load(classpath, directory)
+        Forecasts.save(classpath, List(observed(t"b.Tests", 3, 100L)), directory)
+        val latter = Forecasts.load(classpath, directory)
+        (former(t"a.Tests"), former.size, latter(t"a.Tests"), latter(t"b.Tests"))
+
+      . assert:
+          _ ==
+            ( Forecasts.Observation(7, Duration(250L)), 1,
+              Forecasts.Observation(7, Duration(250L)), Forecasts.Observation(3, Duration(100L)) )
+
+      test(m"a forecast is kept in a file named by the Blake3 digest of its classpath"):
+        val directory = forecastDirectory()
+        Forecasts.save(classpath, observations, directory)
+        unsafely(directory / t"${pyrocosm.Digests.of(classpath)}.tsv").existent()
+
+      . assert(_ == true)
+
       test(m"a saved run is read back, suite by suite"):
         val directory = forecastDirectory()
         Forecasts.save(classpath, observations, directory)
@@ -1352,7 +1475,7 @@ object Tests extends Suite(m"Fume tests"):
 
       def forecastOf(runs: RunRecord.Suite*): Forecasts.Forecast =
         val directory = forecastDirectory()
-        Forecasts.save(classpath, runs.to(List), directory)
+        Forecasts.save(classpath, runs, directory)
         Forecasts.load(classpath, directory)
 
       // A forecast of suites `a` and `b`, of 100 and 50 tests.
@@ -1432,7 +1555,7 @@ object Tests extends Suite(m"Fume tests"):
         progress.begin(t"b", at(10000L))
         progress.caption(6234, at(20000L))
 
-      . assert(_ == t"suite 2/3 · 6,234 of ≈21,000 · about 2m10s left")
+      . assert(_ == t"suite 2/3 · 6,234 of ≈21,000 · about 2m 10s left")
 
       test(m"without a forecast the caption counts the tests done"):
         val progress = Progress(List(t"a", t"b"), Forecasts.Forecast.empty)
@@ -1444,7 +1567,7 @@ object Tests extends Suite(m"Fume tests"):
       test(m"budgets of an hour or more show hours and minutes"):
         Budget.show(3_720_000_000_000L)
 
-      . assert(_ == t"1h02m")
+      . assert(_ == t"1h 2m 0s")
 
     suite(m"Coverage"):
       // Two units — a class of four probes and one of a single probe — and three tests: one
@@ -1962,7 +2085,7 @@ object Tests extends Suite(m"Fume tests"):
       . assert(_ == (4, List(t"nested"), 3, (t"Jacinta tests", t"json")))
 
       def admitted(terms: Text*): List[Text] =
-        tests.filter(Index.admits(_, terms.to(List))).map: test =>
+        tests.filter(Index.admits(_, terms)).map: test =>
           test.links.last.let(_.name).or(t"")
 
       // Two suites, one given its id and one whose id is only what its title derives: a test
@@ -2117,7 +2240,7 @@ object Tests extends Suite(m"Fume tests"):
              t"reach.Caller", t"reach.Absent")
 
       def runs(terms: Text*): List[Text] =
-        reached.entries(entries, terms.to(List)).map(_.skip(6))
+        reached.entries(entries, terms).map(_.skip(6))
 
       test(m"no terms, or settings alone, reach every suite"):
         (runs(), runs(t"--workers=1", t"--scale=2"))
@@ -2452,7 +2575,7 @@ object Tests extends Suite(m"Fume tests"):
 
         Runs.bytes(id, Runs.eventsFile(1)).let: data =>
           val chunks: Chain[Data] = Chain(data)
-          texts(EventStream.split(chunks), Nil)
+          texts(pyrocosm.Frames.split(chunks), Nil)
 
       . assert(_ == List(t"first", t"second frame", t""))
 
@@ -2466,7 +2589,7 @@ object Tests extends Suite(m"Fume tests"):
 
         val raw: scala.Array[Byte] = output.toByteArray.nn
         val chunks: Chain[Data] = Chain(Array.unsafeFrozen[Byte](raw))
-        EventStream.split(chunks).to[List]
+        pyrocosm.Frames.split(chunks).to[List]
 
       def persisted(id: Text, frames: List[Data]): RunRecord =
         val stored: RunRecord = record(id, List(tinySuite), t"passed")
@@ -2557,7 +2680,19 @@ object Tests extends Suite(m"Fume tests"):
           val names: List[Text] = schema.properties.as[Map[Text, Json]].keys.to[List]
           (names.size, schema.properties.Totals.properties.passed.description.as[Text])
 
-      . assert(_ == (28, t"tests which passed, including measurements which completed"))
+      . assert(_ == (31, t"tests which passed, including measurements which completed"))
+
+      // What every Pyrocosm daemon's tools answer with is described beside Fume's own types.
+      test(m"the schema describes the types of the tools every daemon answers"):
+        dynamically[Json]:
+          val schema: Json = Api.schema(t"0.8.0").in[Json]
+          val names: Set[Text] = schema.properties.as[Map[Text, Json]].keys.to[Set]
+          val wanted: List[Text] =
+            List(t"Job", t"PyrocosmDaemon", t"PyrocosmService", t"Daemon", t"Service")
+
+          wanted.all(names.has(_))
+
+      . assert(_ == true)
 
       test(m"the documentation carries the schema the server serves"):
         import formatting.indentedJsonFormatting
@@ -2605,7 +2740,7 @@ object Tests extends Suite(m"Fume tests"):
       . assert:
           _ == Set(t"runs", t"runsIn", t"run", t"results", t"suiteResults", t"failures", t"test",
                    t"benchmarks", t"captured", t"processes", t"suites", t"tests", t"launch",
-                   t"cancel")
+                   t"cancel", t"daemon", t"jobs", t"job")
 
       test(m"every tool parameter is required, and documented"):
         dynamically[Json]:

@@ -34,18 +34,57 @@ package fume
 
 import soundness.*
 
-object Invoker:
-  val all: List[Invoker] = List(Human, Claude, Codex, Remote, Mcp)
+// Who or what launched a run, as the word its record carries. Who ran the `fume` command is
+// Pyrocosm's to say (`pyrocosm.Invoker`): an agent, when its environment says so, a GitHub
+// Actions workflow, or otherwise a human. Two more words are Fume's own, for a run no command
+// of this machine's launched: `remote`, when this daemon is a worker running a selection sent
+// to it by another fume, and `mcp`, when the run was launched through the daemon's MCP server.
+// The word is recorded on every run in the journal, and is the one its job has in the daemon's
+// registry of jobs, so the dashboard and the swarm can mark the runs an agent launched.
+object Invokers:
+  val all: List[Text] =
+    List
+      ( RunRecord.human, RunRecord.claude, RunRecord.codex, RunRecord.githubActions,
+        RunRecord.remote, RunRecord.mcp )
 
-  // The invoker of the current invocation. Each variable must be set to exactly `1`; Codex's is
-  // checked first, so an environment carrying both reads as Codex.
-  def detect(using Environment): Invoker =
-    if safely(Environment.codexSandbox[Text]) == t"1" then Codex
-    else if safely(Environment.claudecode[Text]) == t"1" then Claude
-    else Human
+  // The word for the invoker of the current invocation.
+  def detect(using Environment): Text = pyrocosm.Invoker.detect.word
 
-  // The invoker a record names; a word no fume wrote is read as a human's.
-  def of(word: Text): Invoker = all.seek(_.word == word).or(Human)
+  // The word a record names; one no fume wrote is read as a human's.
+  def of(word: Text): Text = if all.has(word) then word else RunRecord.human
+
+  // The invoker named in words, where its icon cannot be shown.
+  def name(word: Text): Text = of(word) match
+    case RunRecord.claude        => t"Claude"
+    case RunRecord.codex         => t"Codex"
+    case RunRecord.githubActions => t"GitHub Actions"
+    case RunRecord.remote        => t"another fume"
+    case RunRecord.mcp           => t"an MCP client"
+    case _                       => t"a human"
+
+  // The basename of the invoker's icon among the client's `fume/` resources; a human and a
+  // workflow have none, and a remote controller is named in words.
+  def icon(word: Text): Optional[Text] = of(word) match
+    case RunRecord.claude => t"claude"
+    case RunRecord.codex  => t"codex"
+    case RunRecord.mcp    => t"mcp"
+    case _                => Unset
+
+  // The icon itself, as the SVG which draws it, for a page to draw inline: a page given a
+  // path instead would ask the dashboard for it, which answers beneath the prefix every tool's
+  // front-end has (`/fume`), where a path of fume's own is never found.
+  def drawing(word: Text): Optional[Text] = icon(word).let(drawn(_))
+
+  extension (invoker: pyrocosm.Invoker)
+    // The word a run's record carries.
+    def word: Text = invoker match
+      case pyrocosm.Invoker.Human         => RunRecord.human
+      case pyrocosm.Invoker.Claude        => RunRecord.claude
+      case pyrocosm.Invoker.Codex         => RunRecord.codex
+      case pyrocosm.Invoker.GithubActions => RunRecord.githubActions
+
+    // An agent's icon, as the SVG which draws it.
+    def drawing: Optional[Text] = Invokers.drawing(invoker.word)
 
   private val mutex: Mutex = Mutex()
 
@@ -62,41 +101,3 @@ object Invoker:
         pyrocosm.Resources.text(t"fume/$icon.svg").let: svg =>
           drawings(_.put(icon, svg))
           svg
-
-// Who or what ran the `fume` command: an agent, when its environment says so — Codex sets
-// `CODEX_SANDBOX=1` and Claude Code `CLAUDECODE=1` — or otherwise a human; or another fume,
-// when this daemon is a worker running a selection sent to it by a controller. Recorded on
-// every run in the journal, so the dashboard can mark the runs an agent launched; or an MCP
-// client, when the run was launched through the daemon's MCP server.
-enum Invoker:
-  case Human, Claude, Codex, Remote, Mcp
-
-  // The word a run's record carries.
-  def word: Text = this match
-    case Human  => RunRecord.human
-    case Claude => RunRecord.claude
-    case Codex  => RunRecord.codex
-    case Remote => RunRecord.remote
-    case Mcp    => RunRecord.mcp
-
-  // The invoker named in words, where its icon cannot be shown.
-  def name: Text = this match
-    case Human  => t"a human"
-    case Claude => t"Claude"
-    case Codex  => t"Codex"
-    case Remote => t"another fume"
-    case Mcp    => t"an MCP client"
-
-  // The basename of the invoker's icon among the client's `fume/` resources; a human has none,
-  // and a remote controller is named in words.
-  def icon: Optional[Text] = this match
-    case Human  => Unset
-    case Claude => t"claude"
-    case Codex  => t"codex"
-    case Remote => Unset
-    case Mcp    => t"mcp"
-
-  // The icon itself, as the SVG which draws it, for a page to draw inline: a page given a
-  // path instead would ask the dashboard for it, which answers beneath the prefix every tool's
-  // front-end has (`/fume`), where a path of fume's own is never found.
-  def drawing: Optional[Text] = icon.let(Invoker.drawn(_))

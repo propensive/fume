@@ -34,8 +34,13 @@ package fume
 
 import soundness.*
 
+import charsets.utf8Charset
 import dysasymptotics.linearSize
+import filesystemBackends.javaBaseFilesystem
+import logging.silentLogging
 import probably.TestEvent
+import pyrocosm.Filing
+import textSanitizers.skipSanitizer
 
 // The STATIC index of tests: what the beneficence compiler plugin records, from the typed
 // trees it compiles, in `META-INF/probably/tests/<source>` beside the suite index. It says which
@@ -257,36 +262,20 @@ object Index:
     val found: List[(Text, Text)] = entry match
       case Classpath.Entry.Jar(path) =>
         safely:
-          val zip: java.util.zip.ZipFile = java.util.zip.ZipFile(path.s)
+          Zipfile.read(path.as[Path on Linux]).entries.filter(!_.directory).bind: entry =>
+            val name: Text = entry.ref.encode.cut(t"/").filter(_ != t"").join(t"/")
 
-          try
-            val entries = zip.entries().nn
-
-            def recur(done: List[(Text, Text)]): List[(Text, Text)] =
-              if !entries.hasMoreElements then done else
-                val entry = entries.nextElement().nn
-                val entryName: String = entry.getName.nn
-
-                if entry.isDirectory || !entryName.startsWith(prefix) then recur(done) else
-                  val content = String(zip.getInputStream(entry).nn.readAllBytes(), "UTF-8").tt
-                  recur((entryName.tt, content) :: done)
-
-            recur(Nil)
-          finally zip.close()
+            if !name.starts(prefix.tt) then Nil
+            else List((name, entry.contents.memoize.read[Text]))
 
         . or(Nil)
 
       case Classpath.Entry.Directory(path) =>
         safely:
-          val directory = java.io.File(path.s, prefix)
+          val directory: Path on Linux = t"$path/$prefix".as[Path on Linux]
 
-          def read(file: java.io.File): (Text, Text) =
-            ( file.getName.nn.tt,
-              String(java.nio.file.Files.readAllBytes(file.toPath), "UTF-8").tt )
-
-          Optional(directory.listFiles).lay(Nil: List[(Text, Text)]): files =>
-            val listed: List[java.io.File] = files.nn.iterator.map(_.nn).filter(_.isFile).to(List)
-            listed.map(read)
+          directory.children.to[List].filter(!Filing.directory(_)).bind: file =>
+            Filing.text(file).lay(Nil: List[(Text, Text)]) { text => List((file.name, text)) }
 
         . or(Nil)
 

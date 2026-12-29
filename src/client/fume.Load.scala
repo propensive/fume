@@ -32,8 +32,6 @@
                                                                                                   */
 package fume
 
-import java.lang.management as jlm
-
 import soundness.*
 
 import pyrocosm.{Activity, Inline, Status}
@@ -50,11 +48,9 @@ import textMetrics.uniformMetric
 // property wanted here — the gate waits out the tail of the previous job — but it also means
 // the gauge moves in slow, smooth steps rather than tracking the instantaneous CPU load.
 object Load:
-  // The 1-minute load average, or `Unset` where the platform does not keep one:
-  // `getSystemLoadAverage` answers a negative number then, as it always does on Windows.
-  def average: Optional[Double] =
-    val value: Double = jlm.ManagementFactory.getOperatingSystemMXBean.nn.getSystemLoadAverage
-    if value < 0.0 then Unset else value
+  // The 1-minute load average, or `Unset` where the platform does not keep one: the machine's
+  // own fact, which is Pyrocosm's to ask for.
+  def average: Optional[Double] = pyrocosm.Platform.loadAverage
 
   // Two decimal places: a load average is a bare number, never scaled or suffixed.
   def show(load: Double): Text =

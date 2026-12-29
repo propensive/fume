@@ -268,27 +268,18 @@ object Views:
             test.dynamic )
 
   def processes(version: Text): Api.Processes =
-    val handle = ProcessHandle.current.nn
-
-    val started: Instant over Unix =
-      Optional(handle.info.nn.startInstant.nn.orElse(null)).let: instant =>
-        Instant.of[Unix](instant.toEpochMilli)
-
-      . or(now())
+    val started: Instant over Unix = Process().startTime[Instant over Unix].or(now())
 
     val daemon: Api.Daemon =
-      Api.Daemon(handle.pid, version, started, Runs.directory.let(_.encode).or(t""))
+      Api.Daemon
+        ( pyrocosm.Platform.pid, version, started, Runs.directory.let(_.encode).or(t"") )
 
     // A front-end on port 0 took a port of its own, which the shared presence knows.
     def service(entry: (Text, Int)): Api.Service =
       val port: Int = if entry(1) == 0 then pyrocosm.Presence.shared.web().or(0) else entry(1)
       Api.Service(entry(0), port)
 
-    // The MCP server's own service records its port where it lives, outside this module.
-    val mcp: List[Api.Service] =
-      McpServer.serving.lay(Nil: List[Api.Service]): port => List(Api.Service(t"mcp", port))
-
-    val services: List[Api.Service] = Server.services.map(service) + mcp
+    val services: List[Api.Service] = Server.services.map(service)
 
     val runs: List[Api.ActiveRun] = Journal.active.map: run =>
       val active: List[Api.ActiveTest] =

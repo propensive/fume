@@ -37,6 +37,9 @@ import scala.collection.mutable as scm
 import soundness.*
 
 import dysasymptotics.linearSize
+import filesystemBackends.javaBaseFilesystem
+import logging.silentLogging
+import pyrocosm.Filing
 import systems.javaBaseSystem
 import textMetrics.uniformMetric
 
@@ -101,75 +104,44 @@ object Coverage:
   // The TASTy files of one classpath entry, as resource names (`iridescence/Rgb24.tasty`).
   private def listing(entry: Classpath.Entry): List[Text] = entry match
     case Classpath.Entry.Jar(path) =>
-      safely:
-        val zip: java.util.zip.ZipFile = java.util.zip.ZipFile(path.s)
-
-        try
-          val found: scm.ListBuffer[Text] = scm.ListBuffer()
-          val entries = zip.entries().nn
-
-          while entries.hasMoreElements do
-            val name: String = entries.nextElement().nn.getName.nn
-            if name.endsWith(suffix) then found += name.tt
-
-          found.toList.to(List)
-        finally zip.close()
-
-      . or(Nil)
+      archived(path).map(_(0)).filter(_.ends(suffix.tt))
 
     case Classpath.Entry.Directory(path) =>
-      safely:
-        val root: java.nio.file.Path = java.nio.file.Path.of(path.s).nn
-        val found: scm.ListBuffer[Text] = scm.ListBuffer()
-
-        if java.nio.file.Files.isDirectory(root) then
-          val walk = java.nio.file.Files.walk(root).nn
-
-          try
-            walk.forEach: file =>
-              val name: String = root.relativize(file).nn.toString.replace('\\', '/').nn
-              if name.endsWith(suffix) then found += name.tt
-          finally walk.close()
-
-        found.toList.to(List)
-
-      . or(Nil)
+      safely(path.as[Path on Linux]).lay(Nil: List[Text]): root =>
+        Filing.beneath(root).map { file => Filing.relative(root.encode, file.encode) }
+        . filter(_.ends(suffix.tt))
 
     case _ =>
       Nil
+
+  // The files of a jar, each by its resource name, in the order the jar lists them. A jar is
+  // read as a zip, which tolerates the launcher preamble an assembly may carry.
+  private def archived(path: Text): List[(Text, Zip.Entry)] =
+    safely:
+      Zipfile.read(path.as[Path on Linux]).entries.filter(!_.directory).map: entry =>
+        (entry.ref.encode.cut(t"/").filter(_ != t"").join(t"/"), entry)
+
+    . or(Nil)
 
   // The source each of an entry's TASTy files records, by resource name.
   private def origins(entry: Classpath.Entry, resources: List[Text]): List[(Text, Text)] =
     // The bytes are read for this alone and never written to, which is all that capture
     // checking, tracking an array as mutable state, would want to know.
-    def origin(resource: Text, bytes: scala.Array[Byte] | Null): List[(Text, Text)] =
-      val source: String | Null =
-        if bytes == null then null
-        else probably.Instrumenter.source(scala.caps.unsafe.unsafeAssumePure(bytes))
+    def origin(resource: Text, data: Optional[Data]): List[(Text, Text)] =
+      data.lay(Nil: List[(Text, Text)]): data =>
+        val source: String | Null = probably.Instrumenter.source(Array.unsafeJvm[Byte](data))
 
-      Optional(source).lay(Nil: List[(Text, Text)]): source =>
-        List((resource, source.replace('\\', '/').nn.tt))
+        Optional(source).lay(Nil: List[(Text, Text)]): source =>
+          List((resource, source.replace('\\', '/').nn.tt))
 
     entry match
       case Classpath.Entry.Jar(path) =>
-        safely:
-          val zip: java.util.zip.ZipFile = java.util.zip.ZipFile(path.s)
-
-          try
-            resources.flatMap: resource =>
-              origin(resource, zip.getInputStream(zip.getEntry(resource.s)).nn.readAllBytes())
-          finally zip.close()
-
-        . or(Nil)
+        archived(path).filter { (name, _) => resources.has(name) }.bind: (name, entry) =>
+          origin(name, safely(entry.contents.memoize))
 
       case Classpath.Entry.Directory(path) =>
-        resources.flatMap: resource =>
-          safely:
-            origin
-              ( resource,
-                java.nio.file.Files.readAllBytes(java.nio.file.Path.of(path.s, resource.s)) )
-
-          . or(Nil)
+        resources.bind: resource =>
+          origin(resource, safely(t"$path/$resource".as[Path on Linux]).let(Filing.data(_)))
 
       case _ =>
         Nil

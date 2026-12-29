@@ -140,7 +140,7 @@ object Answering extends McpServer.Answers:
       case _ =>
         throw Api.Error(Api.Error.Reason.NoSuites)
 
-  def cancel(run: Text): Boolean = Headless.cancel(lookup(run).id)
+  def resolve(id: Text): Text = Journal.find(id).let(_.id).or(id)
 
   // The dashboard's fallback, for a request the front-end does not answer itself: `/mcp`. A
   // method, and not a function value, so that it holds no capability.

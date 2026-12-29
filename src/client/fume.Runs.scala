@@ -32,14 +32,12 @@
                                                                                                   */
 package fume
 
-import java.io as ji
-import java.nio.file as jnf
-
 import soundness.*
 
 import calendars.gregorianCalendar
 import charsets.utf8Charset
 import dysasymptotics.linearSize
+import filesystemBackends.javaBaseFilesystem
 import pyrocosm.{Filing, Frames}
 import textSanitizers.skipSanitizer
 
@@ -51,9 +49,9 @@ import textSanitizers.skipSanitizer
 // live run folds into, whenever they are asked for — by the MCP server, for a run the journal
 // has forgotten or a daemon that never saw it.
 //
-// Files are written with the JDK's own IO, as `Index` reads with it: a frame file is held open
-// for a whole suite, which galilei's scoped handles do not express, and a record replaces its
-// predecessor atomically.
+// A record replaces its predecessor atomically. A frame file is appended to as its suite goes,
+// a batch of frames at a time (`Writer`): a suite's frames arrive over a whole suite, from
+// wherever the suite runs, which is not the scope of one open file.
 object Runs:
   // The directory, as the environment of the first invocation to locate it names it: a service
   // (the MCP server, serving outside any invocation) sees the daemon's own environment, which
@@ -95,8 +93,9 @@ object Runs:
     val number: Text = index.toString.tt
     t"captured/$number.txt"
 
-  private def file(id: Text, name: Text): Optional[ji.File] =
-    directory(id).let: directory => ji.File(directory.encode.s, name.s)
+  // A file of a run's directory, by its name beneath it (`events/3.bintel`).
+  private def file(id: Text, name: Text): Optional[Path on Linux] =
+    directory(id).let: directory => safely(t"${directory.encode}/$name".as[Path on Linux])
 
   // Writes the record, replacing any earlier version atomically: a reader sees the old record
   // or the new, never a partial one.
@@ -105,29 +104,16 @@ object Runs:
       safely(directory / "run.tel").let(Filing.replace(_, RunRecord.write(record)))
 
   def read(id: Text): Optional[RunRecord] =
-    file(id, t"run.tel").let: file =>
-      if !file.exists then Unset
-      else safely(jnf.Files.readString(file.toPath).nn.tt).let(RunRecord.read(_))
+    file(id, t"run.tel").let(Filing.text(_)).let(RunRecord.read(_))
 
-  // Every run's id, newest first.
+  // Every run's id, newest first: the well-formed names in the directory, which are
+  // fixed-width digits and hex, so that their order as text is their order in time.
   def ids: List[Text] =
+    import sortingAlgorithms.timsort
+
     directory.lay(Nil: List[Text]): directory =>
-      val listed: scala.Array[String | Null] | Null = ji.File(directory.encode.s).list
-
-      // The well-formed names, gathered newest-first by sorting the stdlib way: the names are
-      // fixed-width digits and hex, so a string order is a time order.
-      if listed == null then Nil else
-        val names: scala.Array[String | Null] = listed
-
-        val sorted: scala.Array[String] =
-          names.map(_.nn).sorted(using scala.math.Ordering.String.reverse)
-
-        def recur(index: Int, done: List[Text]): List[Text] =
-          if index < 0 then done else
-            val name: Text = sorted(index).tt
-            recur(index - 1, if wellFormed(name) then name :: done else done)
-
-        recur(sorted.length - 1, Nil)
+      val names: List[Text] = safely(directory.children.to[List]).or(Nil).map(_.name)
+      names.filter(wellFormed(_)).order { (name: Text) => name.s }.reverse
 
   // The newest `limit` records that can be read.
   def load(limit: Int): List[RunRecord] =
@@ -143,13 +129,7 @@ object Runs:
     recur(ids.keep(limit), Nil)
 
   // The bytes of a suite's frame file, or of its captured output.
-  def bytes(id: Text, name: Text): Optional[Data] =
-    file(id, name).let: file =>
-      if !file.exists then Unset
-      else
-        safely:
-          val raw: scala.Array[Byte] = jnf.Files.readAllBytes(file.toPath).nn
-          Array.unsafeFrozen[Byte](raw)
+  def bytes(id: Text, name: Text): Optional[Data] = file(id, name).let(Filing.data(_))
 
   def captured(id: Text, index: Int): Optional[Text] =
     bytes(id, capturedFile(index)).let: data => safely(data.read[Text])
@@ -158,39 +138,55 @@ object Runs:
   def capture(id: Text, index: Int, captured: Captures.Captured): Boolean =
     if captured.empty then false else
       file(id, capturedFile(index)).lay(false): file =>
-        safely:
-          file.getParentFile.nn.mkdirs()
-          jnf.Files.writeString(file.toPath, Captures.sections(captured).s)
-          true
-
-        . or(false)
+        Filing.replace(file, Captures.sections(captured))
 
   // Stores what a run recorded of which tests reach which code (see `Coverage.serialize`), and
   // answers where.
   def cover(id: Text, content: Text): Optional[Text] =
     file(id, t"coverage.tsv").let: file =>
-      safely:
-        file.getParentFile.nn.mkdirs()
-        jnf.Files.writeString(file.toPath, content.s)
-        file.getPath.nn.tt
+      if Filing.replace(file, content) then file.encode else Unset
 
   // What `cover` stored for a run, if it stored anything.
-  def coverage(id: Text): Optional[Text] =
-    file(id, t"coverage.tsv").let: file =>
-      if !file.exists then Unset else safely(jnf.Files.readString(file.toPath).nn.tt)
+  def coverage(id: Text): Optional[Text] = file(id, t"coverage.tsv").let(Filing.text(_))
 
   // Writes a suite's frames as they arrive, each with the 4-byte big-endian length the wire
-  // gives it, so the file is the stream the suite produced, fingerprint first.
-  final class Writer(stream: ji.OutputStream):
-    def frame(data: Data): Unit = stream.write(Array.unsafeJvm[Byte](Frames.frame(data)))
+  // gives it, so the file is the stream the suite produced, fingerprint first. The frames are
+  // appended to the file a batch at a time, once those waiting come to `Writer.batch` bytes,
+  // and when the writer is closed: so the file is opened as often as a buffered stream would
+  // have written to it, and holds every whole frame of each batch which reached it.
+  final class Writer(path: Path on Linux):
+    private val mutex: Mutex = Mutex()
 
-    def close(): Unit = safely(stream.close()).unit
+    // The frames waiting to be appended, the newest first, and how many bytes they come to.
+    @scala.caps.unsafe.untrackedCaptures
+    private var pending: List[Data] = Nil
 
+    @scala.caps.unsafe.untrackedCaptures
+    private var waiting: Int = 0
+
+    private def flush(): Unit =
+      if !pending.nil then
+        val batch: Data = Frames.join(pending.reverse)
+        pending = Nil
+        waiting = 0
+        safely(Eof(path).open(Write) { handle ?=> handle.write(Chain(batch)) }).unit
+
+    def frame(data: Data): Unit = mutex:
+      val framed: Data = Frames.frame(data)
+      pending = framed :: pending
+      waiting += framed.length
+      if waiting >= Writer.batch then flush()
+
+    def close(): Unit = mutex(flush())
+
+  object Writer:
+    val batch: Int = 64*1024
+
+  // A writer of a suite's frame file, which is made, empty, as the writer is: `Unset` if it
+  // could not be.
   def writer(id: Text, index: Int): Optional[Writer] =
     file(id, eventsFile(index)).let: file =>
-      safely:
-        file.getParentFile.nn.mkdirs()
-        Writer(ji.BufferedOutputStream(ji.FileOutputStream(file)))
+      if Filing.replace(file, Array.empty[Byte]) then Writer(file) else Unset
 
   // A sink teeing every frame — the fingerprint included — into a writer, if there is one.
   def tee(writer: Optional[Writer], inner: EventStream.Sink^): EventStream.Sink^{inner} =
@@ -206,20 +202,7 @@ object Runs:
   // Deletes the oldest runs beyond `retention`, and any directory of a run that never wrote a
   // record.
   def prune(retention: Int): Unit =
-    def wipe(file: ji.File): Unit =
-      val children: scala.Array[ji.File | Null] | Null = file.listFiles
-
-      if children != null then
-        val present: scala.Array[ji.File | Null] = children
-        present.foreach: child => wipe(child.nn)
-
-      file.delete()
-
-    def remove(id: Text): Unit = file(id, t"") match
-      case file: ji.File => safely(wipe(file)).unit
-      case _             => ()
-
-    ids.skip(retention.max(0)).each(remove)
+    ids.skip(retention.max(0)).each: id => directory(id).let(Filing.wipe(_))
 
   // How far a run's results can be served: every suite's frames readable (`available`), some
   // of them (`partial`), none because the suites' event schema is not this fume's
@@ -245,7 +228,7 @@ object Runs:
         data.let: data =>
           val chunks: Chain[Data] = Chain(data)
 
-          EventStream.split(chunks) match
+          pyrocosm.Frames.split(chunks) match
             case first #:: rest =>
               if !Array.same(first, fingerprint) then incompatible += 1
               else

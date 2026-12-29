@@ -47,7 +47,7 @@ import pyrocosm.decodables.boolean
 // text metric and the gauge palette.
 import pyrocosm.standardRendering.given
 import pyrocosm.{Advert, Attend, Blobs, Boards, Channel, Classpaths, Machine, Manner, Peer}
-import pyrocosm.{Swarm, Swarming, TerminalRenderer}
+import pyrocosm.{Swarming, TerminalRenderer}
 // The command line as every Pyrocosm tool reads it: the body of a command with its output, the
 // words which are operands, the options a command does not take, and a repeatable flag.
 import pyrocosm.{ambient, operands, strays, Repeated}
@@ -248,23 +248,18 @@ object ui:
         pyrocosm.Ports.fumeListener,
         t"the port on which `fume listen` accepts other machines' runs" )
 
-  // What else the listener reads (`Worker.service` declares them, with its port): the token a
+  // What else the listener reads (`Worker.service` declares it, with its port): the token a
   // controller must present, as a file which holds it or as the token itself, in place of this
-  // machine's own; and the words which describe this machine to a controller.
+  // machine's own. The words which describe this machine to a controller are every tool's
+  // `capability` (`Tool.ui.Capability`), which the listener declares too.
   val ListenToken =
     Setting[Text]
       ( t"listenToken",
         t"the token `fume listen` expects of a controller: a file holding it, or the token" )
 
-  val Capability =
-    Setting[Text]
-      ( t"capability", t"words describing this machine to a controller, ':'-separated" )
-
   // The MCP server: `mcp-port` is the port the daemon serves it on, from its start. `retention`
   // is how many runs the runs directory keeps.
-  val McpPort: Tool.PortSetting =
-    Tool.port
-      ( t"mcpPort", pyrocosm.Ports.fumeMcp, t"the port on which the daemon serves the MCP server" )
+  val McpPort: Tool.PortSetting = fume.McpServer.listening
 
   val Retention =
     Setting[Text](t"retention", t"how many runs to keep in the runs directory; 200 by default")
@@ -338,7 +333,7 @@ private val valued: List[Flag | Setting] =
   List
     ( ui.Classpath, ui.Suite, ui.Kind, ui.Tag, ui.Axis, ui.Exclude, ui.FailFast, ui.MaxLoad,
       ui.DurationScale, ui.Target, ui.Machine, ui.ListenPort.setting, ui.ListenToken,
-      ui.Capability, ui.McpPort.setting, ui.Retention, ui.Timeout, ui.Coverage,
+      Tool.ui.Capability, ui.McpPort.setting, ui.Retention, ui.Timeout, ui.Coverage,
       ui.CoverageOptions, ui.Program, ui.Platform )
 
 // The options each subcommand takes, for it to refuse any other (`strays`): an option nothing
@@ -607,7 +602,17 @@ private def dispatch()
 
             // The run's name, as its record will have it: the invocation's directory.
             val title: Text = RunRecord.name(workspace, t"${suites.size} suites")
-            val shown: Boolean = !legacyFork && Boards.board(title, manner).present
+
+            // The run's id, which its journal entry, its directory and its job will all have:
+            // reserved here, before the run is entered in the journal, since the board's gauge
+            // is the job's and must have its id (`Boards.board`), or the run would be shown
+            // twice wherever the daemon's jobs are shown beside a board's own progress.
+            val runId: Text = Runs.id(now())
+
+            val terminal: Optional[pyrocosm.Board] =
+              if legacyFork then Unset else Boards.board(title, manner, runId)
+
+            val shown: Boolean = terminal.present
 
             // The run's progress, forecast from the last run of this classpath where it can
             // be: the board's status line, ticking as the suites go by.
@@ -632,7 +637,8 @@ private def dispatch()
             val progress: Progress = Progress(suites, forecast, declared)
 
             val display: Optional[Display] =
-              if (shown || Server.serving) && !legacyFork then Display(model, title, progress)
+              if (shown || Server.serving) && !legacyFork
+              then Display(model, title, progress, terminal.or(pyrocosm.Board(title, job = runId)))
               else Unset
 
             // The board this terminal shows, which is the display's where there is a screen
@@ -827,17 +833,20 @@ private def dispatch()
             // The run is entered in the daemon's journal for its whole duration, its wait for
             // the load included: it moves to the completed list at the end, whichever way it
             // ends — and persisted in the runs directory from this moment, with each suite's
-            // frames beside it.
+            // frames beside it. It is a job of the daemon's from the same moment to the same
+            // end, called off as an interrupt at this terminal would call it off.
             val journalId: Text =
               Journal.start
                 ( workspace,
                   summon[Resident].pid.value.show,
-                  Invoker.detect,
+                  Invokers.detect,
                   program.lay(classpath().cut(t":"))(_.command),
                   args,
                   suites,
                   machine.let(_.name).or(Machine.Identity.local.hostname),
-                  program.let(_.platform) )
+                  program.let(_.platform),
+                  runId )
+                ( () => watch.interrupt() )
 
             Runs.prune(retention)
             Server.open(journalId, model)
@@ -861,6 +870,14 @@ private def dispatch()
                   snooze(0.1*Second)
 
               ()
+
+            // The run's job is told how far the run has got, twice a second, for as long as the
+            // run is in the journal: which is what a machine with no board and no dashboard
+            // open says of the run, on the swarm.
+            async:
+              while Journal.running(journalId) do
+                Journal.progress(journalId, Blocks.progress(model.state(), progress))
+                snooze(0.5*Second)
 
             // The run's work, behind the board where this terminal shows one
             // (`Boards.showing`): the board opens a moment into the work, so a run that
@@ -1126,7 +1143,7 @@ private def dispatch()
                 if !passed && failFast then state.stop = true
 
               val outcome: scala.Either[Peer.Error.Reason, Unit] =
-                Peer.exchange[Relay, Unit](machine, t"fume", Fume.version, Relay.codec, Relay.port):
+                fume.Worker.service.exchange(machine):
                   session =>
                     val identity = session.peer.identity
 
@@ -1149,9 +1166,7 @@ private def dispatch()
                               t"(${bytes/1024} KiB)"
 
                         shipping.each: (entry, data) =>
-                          Blobs.chunks(data).each: (offset, chunk) =>
-                            val last: Boolean = offset + chunk.length >= data.length
-                            session.send(Relay.Blob(entry.digest, offset, last), chunk)
+                          Blobs.supply(session, entry.digest, data)(Relay.Blob(_, _, _))
 
                         session.send(Relay.Start)
 
@@ -1258,7 +1273,7 @@ private def dispatch()
             // The streaming decision is made ONCE per classpath: by the listing pass when it
             // ran, otherwise by the first suite of the run. Whichever way, the event suites'
             // report renders first and the tail runs legacy.
-            val result: (Int, Int, Optional[Doc.Totals]) =
+            def carried(): (Int, Int, Optional[Doc.Totals]) =
               if machine.present then
                 val (failures, ran, _) =
                   gated(machine.let(remoteRun(_)).or((0, 0, Nil: List[Text])))
@@ -1384,6 +1399,15 @@ private def dispatch()
 
                 (failures2, ran2, totals)
 
+            // A run which throws is ended as it is thrown: left in the journal, it would be a
+            // run in flight, and a job running, for as long as the daemon lived.
+            val result: (Int, Int, Optional[Doc.Totals]) =
+              try carried() catch case error: Throwable =>
+                settled() = true
+                Journal.finish(journalId, Journal.Outcome.Aborted, Unset)
+                Server.close(journalId)
+                throw error
+
             val (failures, ran, totals) = result
             settled() = true
 
@@ -1393,6 +1417,9 @@ private def dispatch()
               else if failures == 0 then Journal.Outcome.Passed
               else Journal.Outcome.Failed
 
+            // The job is left saying how far the run got, which it was last told half a second
+            // ago at most.
+            Journal.progress(journalId, Blocks.progress(model.state(), progress))
             Journal.finish(journalId, outcome, totals)
             Server.close(journalId)
 
@@ -1776,17 +1803,10 @@ private object Executor:
   // advertises itself too, under its hostname, but granted this one no token, which the run
   // reports when it is chosen. A declaration of the same identity lends its name and token to
   // the advertised machine, so a box declared by hand and later joined is one machine.
+  //
+  // Which machines those are is the listener's own to say (`PeerService#offers`), as it is for
+  // every tool's; how each is described is Fume's.
   def all(known: List[Machine]): List[Executor] =
-    val swarm: Optional[Swarm] = Swarm.of(Fume.name)
-    val self: Text = swarm.let(_.node.identity).or(t"")
-
-    def listening(advert: Advert): Boolean =
-      advert.node.tool == Fume.name && advert.node.identity != self &&
-        advert.services.exists(_.name == t"listen")
-
-    def declared(advert: Advert): Optional[Machine] =
-      known.seek: machine => machine.identity.let(_.serialize[Hex]) == advert.node.identity
-
     def describe(advert: Advert): Text =
       val load: Text = advert.load.lay(t""): load =>
         val hundredths: Long = (load*100.0).toLong
@@ -1794,33 +1814,10 @@ private object Executor:
 
       t"${advert.os} ${advert.arch}, ${advert.cores.show} cores$load; fume ${advert.node.version}"
 
-    def advertised(advert: Advert): Executor =
-      val machine: Optional[Machine] = declared(advert)
-
-      val hosts: List[Text] =
-        if advert.node.hosts.nil then machine.let(_.hosts).or(Nil) else advert.node.hosts
-
-      val reached: Machine =
-        Machine
-          ( machine.let(_.name).or(advert.node.machine),
-            hosts,
-            advert.services.seek(_.name == t"listen").let(_.port),
-            Peer.parseFingerprint(advert.node.identity),
-            machine.let(_.token),
-            advert.capabilities )
-
-      Executor(reached, describe(advert))
-
-    val swarmed: List[Executor] =
-      swarm.let(_.nodes().to[List]).or(Nil).filter(listening(_)).map(advertised(_))
-
-    val names: List[Text] = swarmed.map(_.machine.name)
-
-    val rest: List[Executor] =
-      known.filter { machine => !names.has(machine.name) }.map: machine =>
-        Executor(machine, t"declared in a machine block; not on the swarm")
-
-    swarmed + rest
+    fume.Worker.service.offers(known).map: offer =>
+      Executor
+        ( offer.machine,
+          offer.advert.lay(t"declared in a machine block; not on the swarm")(describe(_)) )
 
 // A machine a selection can be sent to, and how its completion describes it.
 private case class Executor(machine: Machine, description: Text)

@@ -43,8 +43,17 @@ import pyrocosm.{Activity, Block}
 // renders, and a burst of events costs one repaint. What is Fume's own is what the board is
 // painted with: the rows kept between paints, the dashboard's charts, and how its readers
 // have turned the run's tests.
-final class Display(model: Model, val title: Text, progress0: Optional[Progress] = Unset):
-  val board: pyrocosm.Board = pyrocosm.Board(title)
+//
+// The board is the one the terminal was given (`Boards.board`), or one made for the dashboard
+// alone, where there is no screen. The gauge of a board whose run is a job has the job's id,
+// so that the run is shown once wherever it is shown, as itself.
+final class Display
+  ( model:     Model,
+    val title: Text,
+    progress0: Optional[Progress]       = Unset,
+    board0:    Optional[pyrocosm.Board] = Unset ):
+
+  val board: pyrocosm.Board = board0.or(pyrocosm.Board(title))
 
   private val charts: Charts = Charts()
   private val memo: Blocks.RowMemo = Blocks.RowMemo()
@@ -93,7 +102,8 @@ final class Display(model: Model, val title: Text, progress0: Optional[Progress]
 
       board.web() = Blocks.board(state, turned, figures, memo, rotator)
 
-    (content, Sequence(held.or(Blocks.progress(state, progress0))))
+    val gauge: Activity = held.or(Blocks.progress(state, progress0))
+    (content, Sequence(gauge.copy(id = board.job.or(gauge.id))))
 
   // Turns the test `action` is the button of, if it is one of this display's; the results are
   // the same until they are next painted, or reported.
