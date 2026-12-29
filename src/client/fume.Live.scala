@@ -41,7 +41,7 @@ object Live:
   enum Key:
     case Idle, Up, Down
 
-  final class Input(aborted: Atomic[Boolean]):
+  final class Input(watch: pyrocosm.Attend.Watch):
     val reply: Atomic[Optional[Text]] = Atomic.Ref.vacant[Text]
 
     @scala.caps.unsafe.untrackedCaptures
@@ -52,7 +52,7 @@ object Live:
 
     def offer(byte: Int): Key =
       if byte == 3 || byte == 4 then
-        aborted() = true
+        watch.interrupt()
         Key.Idle
       else if byte == 27 then
         collecting = true

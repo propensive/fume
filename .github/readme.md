@@ -61,9 +61,11 @@ Fume ends with status 0 when every suite passed, and otherwise with one of these
 | 32 | no test suites were found on the classpath |
 | 33 | the run did not finish within its `--timeout` |
 | 34 | the code named by `--coverage` could not be covered |
+| 130 | the run was interrupted with Ctrl+C, or its board was left before it finished |
 
-Statuses 1 to 31 are the same in every Pyrocosm tool; 32 and above are fume's own. A run
-stopped with Ctrl+C prints its partial report, and ends with 1 if a test had failed by then.
+Statuses 1 to 31, and 130, are the same in every Pyrocosm tool; 32 and above are fume's own. A
+run stopped with Ctrl+C prints its partial report, and ends with 130 whatever its tests had made
+of themselves by then.
 
 The non-flag arguments to `run`, `list` and `watch` are selection terms — 6-hex-digit
 test ids, monikers, name/path globs, and axis constraints (`parser=jacinta,merino`, `N=4..64`,

@@ -572,13 +572,10 @@ private def dispatch()
             // Ctrl+C at the client arrives here as a trapped SIGINT: the current suite's
             // event consumption stops, the partial report renders, and no further suite
             // starts. (The suite's threads — and any measurement JVMs a staged benchmark
-            // has spawned — are cancelled, not awaited.)
-            val aborted: Atomic[Boolean] = Atomic(false)
-
-            trap:
-              case profanity.Signal(Interrupt.Int, _, _, _) =>
-                aborted() = true
-                Signal.Response.Accept
+            // has spawned — are cancelled, not awaited.) The run then ends as every
+            // interrupted command does, with `Tool.Aborted`, whatever its tests had made of
+            // themselves by then.
+            val watch: Attend.Watch = Attend.watch()
 
             // The `--timeout` watchdog, started here so that the deadline bounds everything
             // the run does: when it passes, it aborts the run just as Ctrl+C would, and
@@ -601,7 +598,7 @@ private def dispatch()
 
                 if !settled() then
                   timedOut() = true
-                  aborted() = true
+                  watch.interrupt()
 
               ()
 
@@ -729,7 +726,7 @@ private def dispatch()
                 // capability cannot flow into `safely`'s enclosing function under capture
                 // checking.
                 def recur(remaining: List[Text]): Boolean = remaining match
-                  case _ if aborted() =>
+                  case _ if watch.interrupted =>
                     true
 
                   case head :: tail =>
@@ -739,7 +736,9 @@ private def dispatch()
                     val outcome: Optional[EventStream.Outcome] =
                       safely:
                         streamed(head, t"--list" :: selectionArgs)
-                          ( EventStream.Sink.decoding(collect(_)), () => aborted(), (_, _) => () )
+                          ( EventStream.Sink.decoding(collect(_)),
+                            () => watch.interrupted,
+                            (_, _) => () )
 
                     outcome match
                       case EventStream.Outcome.Completed(_) => recur(tail)
@@ -797,7 +796,7 @@ private def dispatch()
             val args: List[Text] = scaleTerms + workerTerms + diagnosisTerms + selectionArgs
 
             // The load gate, if `--max-load` asked for one. It is entered AFTER the signal
-            // trap above, so Ctrl+C during the wait sets `aborted` and the run below then
+            // trap above, so Ctrl+C during the wait interrupts the watch and the run below then
             // finishes immediately without starting a suite. A value that does not parse
             // (or is not positive) is reported and ignored rather than failing the run: the
             // gate is an optimisation for measurement quality, never a precondition.
@@ -809,7 +808,7 @@ private def dispatch()
             if maxLoad.present && threshold.absent
             then Render.announce(t"--max-load must be a positive number; not waiting")
 
-            threshold.let(Load.settle(_, width, tty, aborted)).unit
+            threshold.let(Load.settle(_, width, tty, watch)).unit
 
             // The run is entered in the daemon's journal for its whole duration: it moves
             // to the completed list at the end, whichever way it ends — and persisted in
@@ -874,7 +873,7 @@ private def dispatch()
                   board.let: board =>
                     if !model.finished then
                       frontend.run(board.interface):
-                        case pyrocosm.Event.Closed => if !model.finished then aborted() = true
+                        case pyrocosm.Event.Closed => if !model.finished then watch.interrupt()
                         case _                     => ()
                 finally closed.offer(())
 
@@ -906,7 +905,7 @@ private def dispatch()
             // turned out unable to stream.
             def legacyRun(remaining: List[Text], failures: Int, ran: Int): (Int, Int) =
               remaining match
-                case _ if aborted() =>
+                case _ if watch.interrupted =>
                   (failures, ran)
 
                 // A program's suites have no other way to be run than the one which failed.
@@ -920,7 +919,7 @@ private def dispatch()
                   val suiteStarted: Instant over Unix = now()
 
                   val passed: Boolean =
-                    invokeSuite(running, head, args, fork, () => aborted(), journalId)
+                    invokeSuite(running, head, args, fork, () => watch.interrupted, journalId)
 
                   Journal.record(journalId, head, passed, Unset, suiteStarted, Unset, false)
                   progress.end(head)
@@ -943,7 +942,7 @@ private def dispatch()
             :   (Int, Int, List[Text]) =
 
               remaining match
-                case _ if aborted() =>
+                case _ if watch.interrupted =>
                   (failures, ran, Nil: List[Text])
 
                 case head :: tail =>
@@ -971,7 +970,7 @@ private def dispatch()
                     try
                       streamed(head, args)
                         ( sink,
-                          () => aborted(),
+                          () => watch.interrupted,
                           (out, err) => captures.append(Captures.Captured(head, out, err)) )
                     finally writer.let(_.close())
 
@@ -1209,7 +1208,7 @@ private def dispatch()
 
                         def spin(): Unit =
                           if !drained() then
-                            if (aborted() || state.stop) && !state.abortSent then
+                            if (watch.interrupted || state.stop) && !state.abortSent then
                               state.abortSent = true
                               session.send(Relay.Abort)
 
@@ -1290,7 +1289,7 @@ private def dispatch()
 
                 val totals: Optional[Doc.Totals] =
                   if ran == 0 then Unset else
-                    if aborted() then Render.announce(stopped())
+                    if watch.interrupted then Render.announce(stopped())
                     Render.suite(document, width, terse)
                     document.totals
 
@@ -1369,7 +1368,7 @@ private def dispatch()
 
                 val totals: Optional[Doc.Totals] =
                   if ran == 0 then Unset else
-                    if aborted() then Render.announce(stopped())
+                    if watch.interrupted then Render.announce(stopped())
                     Render.suite(document, width, terse)
                     document.totals
 
@@ -1397,7 +1396,7 @@ private def dispatch()
 
             val outcome: Journal.Outcome =
               if timedOut() then Journal.Outcome.TimedOut
-              else if aborted() then Journal.Outcome.Aborted
+              else if watch.interrupted then Journal.Outcome.Aborted
               else if failures == 0 then Journal.Outcome.Passed
               else Journal.Outcome.Failed
 
@@ -1425,7 +1424,9 @@ private def dispatch()
               ( t"the run did not finish within ${Budget.show(deadline.or(0L))}",
                 FumeBolts(FumeBolts.timedOut) )
 
-            if timedOut() then RunTimedOut else if failures == 0 then Exit.Ok: Exit else Tool.Failed
+            // A deadline which passed interrupts the run too, but is its own ending.
+            if timedOut() then RunTimedOut
+            else watch.outcome(if failures == 0 then Exit.Ok: Exit else Tool.Failed)
 
         case _ =>
           Render.announce
@@ -1634,13 +1635,6 @@ private def dispatch()
 
       ambient:
         import probates.cancelProbate
-
-        val aborted: Atomic[Boolean] = Atomic(false)
-
-        trap:
-          case profanity.Signal(Interrupt.Int, _, _, _) =>
-            aborted() = true
-            Signal.Response.Accept
 
         safely(Peer.identity) match
           case _ if !unknown.nil || surplus =>

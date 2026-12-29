@@ -173,7 +173,7 @@ object Load:
   //
   // `0.2*Second`, NOT a bare `0.2` or `200L`: `snooze`'s `Long` overload is in NANOSECONDS,
   // so `snooze(200L)` would spin, repainting as fast as the terminal could take it.
-  def settle(target: Double, width: Int, tty: Boolean, aborted: Atomic[Boolean])
+  def settle(target: Double, width: Int, tty: Boolean, watch: pyrocosm.Attend.Watch)
     ( using Stdio, Monitor, Environment )
   :   Unit =
 
@@ -192,12 +192,12 @@ object Load:
 
           // Ctrl+C during the wait cannot arrive as a SIGNAL: the Ethereal launcher holds the
           // client's terminal in raw mode for the whole invocation, so an interrupt is the
-          // byte 0x03 on stdin, and the `trap` in `runClient` never fires. The board's input
-          // pump — the usual reader of those bytes — does not exist yet, since it is created
-          // with the first suite, so the gate drains stdin itself, through the very
+          // byte 0x03 on stdin, and the run's own watch for the signal never sees one. The
+          // board's input pump — the usual reader of those bytes — does not exist yet, since it
+          // is created with the first suite, so the gate drains stdin itself, through the very
           // `Live.Input` that decides which bytes mean "abort". Keystrokes that mean nothing
           // here are swallowed, which is what would happen to them anyway.
-          val input: Live.Input = Live.Input(aborted)
+          val input: Live.Input = Live.Input(watch)
 
           def drain(): Unit = if stdio.in.available() > 0 then
             input.offer(stdio.in.read())
@@ -217,7 +217,7 @@ object Load:
                 stdio.out.flush()
                 drain()
 
-              if load >= target && !aborted() then
+              if load >= target && !watch.interrupted then
                 snooze(0.2*Second)
                 recur()
 
@@ -230,5 +230,6 @@ object Load:
           if tty then Out.println()
 
           average.let: load =>
-            if aborted() then Render.announce(t"interrupted while waiting for the load to fall")
+            if watch.interrupted
+            then Render.announce(t"interrupted while waiting for the load to fall")
             else Render.announce(t"load average is ${show(load)}; starting")
