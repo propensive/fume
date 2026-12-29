@@ -535,10 +535,10 @@ object Tests extends Suite(m"Fume tests"):
 
     . assert(_ == t"0.000000001")
 
-    test(m"budgets render in seconds below a minute and minutes above"):
-      List(Budget.show(12_300_000_000L), Budget.show(246_000_000_000L))
+    test(m"budgets render as every Pyrocosm tool renders a length of time"):
+      List(Budget.show(12_300_000_000L), Budget.show(246_000_000_000L), Budget.show(420_000_000L))
 
-    . assert(_ == List(t"12.3s", t"4m06s"))
+    . assert(_ == List(t"12s", t"4m 6s", t"420ms"))
 
     test(m"flags lower to wire terms: kinds, tags, axes, exclusions, then terms"):
       Selection.lower
@@ -1555,7 +1555,7 @@ object Tests extends Suite(m"Fume tests"):
         progress.begin(t"b", at(10000L))
         progress.caption(6234, at(20000L))
 
-      . assert(_ == t"suite 2/3 · 6,234 of ≈21,000 · about 2m10s left")
+      . assert(_ == t"suite 2/3 · 6,234 of ≈21,000 · about 2m 10s left")
 
       test(m"without a forecast the caption counts the tests done"):
         val progress = Progress(List(t"a", t"b"), Forecasts.Forecast.empty)
@@ -1567,7 +1567,7 @@ object Tests extends Suite(m"Fume tests"):
       test(m"budgets of an hour or more show hours and minutes"):
         Budget.show(3_720_000_000_000L)
 
-      . assert(_ == t"1h02m")
+      . assert(_ == t"1h 2m 0s")
 
     suite(m"Coverage"):
       // Two units — a class of four probes and one of a single probe — and three tests: one
