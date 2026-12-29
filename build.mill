@@ -172,6 +172,7 @@ object settings:
     mvn"dev.propensive:pyrocosm-model:$pyrocosm",       // the board's semantic model
     mvn"dev.propensive:pyrocosm-terminal:$pyrocosm",    // its terminal frontend,
     mvn"dev.propensive:pyrocosm-web:$pyrocosm",         // and its web frontend
+    mvn"dev.propensive:pyrocosm-charts:$pyrocosm",      // the dashboard's charts, in its theme
     mvn"dev.propensive:pyrocosm-cli:$pyrocosm",         // the standard command line (Tool)
     mvn"dev.propensive:pyrocosm-mcp:$pyrocosm",         // the service an MCP server is served by
     mvn"dev.propensive:pyrocosm-bus:$pyrocosm",         // what a node of the swarm advertises

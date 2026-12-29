@@ -37,8 +37,8 @@ import soundness.*
 import dysasymptotics.linearSize
 import pyrocosm.Machine
 import pyrocosm.WebService
-import pyrocosm.{Action, Activity, Audience, Block, Event, Hints, Inline, Interface, Panel, Tone}
-import pyrocosm.{Tool, hints}
+import pyrocosm.{Action, Actions, Activity, Audience, Block, Event, Hints, Inline, Interface}
+import pyrocosm.{Panel, Tone, Tongue, Tool, hints}
 
 // The runs the daemon has seen, for the web front-end: the board of every suite in flight,
 // and the final blocks of every suite that has finished, kept for the runs the journal
@@ -147,28 +147,20 @@ object Server:
 // own the hub reaches it by; a `port` in a config serves it on that port too. `fume serve`
 // remains the interactive way to serve it, from a terminal.
 object Dashboard:
-  // The host's zone, for a run's time of day. Aviation has no notion of a system default, so
-  // the JVM is asked for its name; UTC if aviation does not know it.
-  private lazy val timezone: Timezone =
-    safely(Timezone(java.time.ZoneId.systemDefault.nn.getId.nn.tt)).or(tz"UTC")
-
   // Where the dashboard on `port` is found.
   def address(port: Int): Text = Fume.address(port)
 
   // A run in the list of runs: one mark, for how it stands — in flight, passed, failed, or
   // stopped short — and its name, which is its record's, with what else is worth knowing of
-  // it in a note beneath, set smaller. The selected run's name is strong, and in the accent.
-  def title(record: RunRecord, selected: Boolean): List[Inline] =
+  // it in a note beneath, set smaller. The selected run is its item's to say (`selected`), and
+  // each renderer's to draw.
+  def title(record: RunRecord): List[Inline] =
     val standing: Inline = record.outcome.lay(Inline.glyph(Tone.Accent, pyrocosm.Glyph.Running)):
       case RunRecord.passed => Inline.glyph(Tone.Success, pyrocosm.Glyph.Check)
       case RunRecord.failed => Inline.glyph(Tone.Failure, pyrocosm.Glyph.Cross)
       case _                => Inline.glyph(Tone.Warning, pyrocosm.Glyph.Warning)
 
-    val name: Inline =
-      if selected then Inline.Toned(Tone.Accent, List(Inline.Strong(Inline.text(record.name))))
-      else Inline.Textual(record.name)
-
-    List(standing, Inline.Textual(t" "), name)
+    List(standing, Inline.Textual(t" "), Inline.Textual(record.name))
 
   // The note beneath a run's name, its parts separated by a dot: `when` it started; how it
   // went — its tests' count, or how many of them failed, or, for a run with no totals, the
@@ -181,10 +173,10 @@ object Dashboard:
     ( record: RunRecord,
       when:   Text,
       host:   Text,
-      locale: Locale[Phrases.Spoken] = Phrases.english )
+      locale: Locale[Tongue.Chrome] = Tongue.english )
   :   List[Inline] =
 
-    given Locale[Phrases.Spoken] = locale
+    given Locale[Tongue.Chrome] = locale
     def count(number: Int): Text = Figures.grouped(number)
 
     val result: Text = record.totals.lay(outcome(record.outcome, locale)): totals =>
@@ -215,8 +207,8 @@ object Dashboard:
 
   // The word for how a run stands: one of the outcomes a record knows, in the reader's
   // language, or whatever else a record says, as it says it; `running`, while it says nothing.
-  def outcome(recorded: Optional[Text], locale: Locale[Phrases.Spoken] = Phrases.english): Text =
-    given Locale[Phrases.Spoken] = locale
+  def outcome(recorded: Optional[Text], locale: Locale[Tongue.Chrome] = Tongue.english): Text =
+    given Locale[Tongue.Chrome] = locale
 
     recorded.lay(Phrases.running()):
       case RunRecord.passed => Phrases.passed()
@@ -226,10 +218,10 @@ object Dashboard:
 
   // A finished run's totals, as a sentence of the reader's language around the two figures,
   // each of which is a numeral where it stands in the sentence.
-  def tally(passed: Int, failed: Int, locale: Locale[Phrases.Spoken] = Phrases.english)
+  def tally(passed: Int, failed: Int, locale: Locale[Tongue.Chrome] = Tongue.english)
   :   List[Inline] =
 
-    given Locale[Phrases.Spoken] = locale
+    given Locale[Tongue.Chrome] = locale
     val first: Text = t"\u0001"
     val second: Text = t"\u0002"
 
@@ -268,9 +260,7 @@ object Dashboard:
         started  = (port: Int) => { Server.serving = true; Server.announce(t"dashboard", port) },
         stopped  = () => { Server.serving = false; Server.withdraw(t"dashboard") } ):
       (audience: Audience) =>
-        val dashboard =
-          Dashboard(Phrases.locale(pyrocosm.Tongue.choose(audience.languages, Phrases.spoken)))
-
+        val dashboard: Dashboard = Dashboard(audience.locale())
         WebService.Session(dashboard.interface, dashboard.handle, () => dashboard.refresh())
 
 // The dashboard: the journal's runs to choose from, and the chosen run's report, live while it
@@ -279,19 +269,15 @@ object Dashboard:
 // list of runs, how each stands, when it started, the panels' empty states — are said in its
 // reader's language (`locale`); a run's report is the board's, laid out once for every reader
 // and for the terminal, and is not.
-final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
-  private given Locale[Phrases.Spoken] = locale
-  private val mutex: Mutex = Mutex()
+final class Dashboard(locale: Locale[Tongue.Chrome] = Tongue.english):
+  private given Locale[Tongue.Chrome] = locale
 
   // The action selecting each run, by run id, made as the run first appears.
-  private val actions: Registry.Shared[Text, Action] = Registry.Shared()
+  private val actions: Actions.Keyed[Text] = Actions.Keyed((run: Text) => t"run-$run")
 
   @scala.caps.unsafe.untrackedCaptures
   @volatile
   private var selected: Optional[Text] = Unset
-
-  @scala.caps.unsafe.untrackedCaptures
-  private var lastRuns: Sequence[Block] = Sequence()
 
   @scala.caps.unsafe.untrackedCaptures
   private var lastLive: AnyRef | Null = null
@@ -305,24 +291,17 @@ final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
   @scala.caps.unsafe.untrackedCaptures
   private var lastRun: Optional[Text] = Unset
 
-  @scala.caps.unsafe.untrackedCaptures
-  private var lastActivities: List[Activity] = Nil
-
   val runs: pyrocosm.Live[Sequence[Block]] =
     pyrocosm.Live(Sequence(Block.paragraph(Phrases.noRuns())))
 
   val content: pyrocosm.Live[Sequence[Block]] =
     pyrocosm.Live(Sequence(Block.paragraph(Phrases.selectRun())))
 
-  private def action(run: Text): Action = mutex:
-    actions(_.establish(run)(Action(t"run-$run")))
-
   // A press is of a run in the list, which selects it, or of the button beside a test over
   // several axes in the report being shown, which turns that test in that run (`Rotations`).
   def handle(event: Event): Unit = event match
     case Event.Pressed(action) =>
-      val known: List[(Text, Action)] = mutex(actions(_.snapshot())).to[List]
-      val found: Optional[Text] = known.seek(_(1) == action).let(_(0))
+      val found: Optional[Text] = actions.key(action)
 
       found.or(selected.let { run => if Server.turn(run, action) then run else Unset }).let: run =>
         selected = run
@@ -331,19 +310,10 @@ final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
     case _ =>
       ()
 
-  // When a run started: relative to now within the hour — "just now", "5 minutes ago" — and
-  // as a time of day beyond it. The dashboard is rebuilt a few times a second, so a relative
-  // time keeps current.
-  private def when(started: Instant over Unix): Text =
-    val minutes: Long = ((now() - started).value/60.0).toLong
-
-    if minutes < 1L then Phrases.justNow()
-    else if minutes == 1L then Phrases.minuteAgo()
-    else if minutes < 60L then Phrases.minutesAgo(minutes.toString.tt)()
-    else
-      import calendars.gregorianCalendar
-      import timeFormats.railwayTimeFormat
-      (started in Dashboard.timezone).time.show
+  // When a run started, in the reader's language: relative to now within the hour, and as a
+  // time of day, or a date, beyond it (`Timing.ago`). The dashboard is rebuilt a few times a
+  // second, so a relative time keeps current.
+  private def when(started: Instant over Unix): Text = pyrocosm.Timing.ago(started, locale)
 
   // What a run is called: its record's name, which no suite starting or finishing changes.
   private def nameOf(run: Journal.Run): Text = run.record.name
@@ -359,14 +329,15 @@ final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
       board.lay(Inline.text(Phrases.starting())): activity =>
         activity.title + List(Inline.Textual(t" · ")) + activity.state
 
-    val destination: Inline.Destination = Inline.Destination.Internal(action(run.id))
+    val destination: Inline.Destination = Inline.Destination.Internal(actions(run.id))
     Activity(run.id, Inline.text(nameOf(run)), status, destination, state)
 
   private def runItem(run: Journal.Run): Block.Item =
-    val title: List[Inline] = Dashboard.title(run.record, selected == run.id)
+    val title: List[Inline] = Dashboard.title(run.record)
     val host: Text = Machine.Identity.local.hostname
     val note: List[Inline] = Dashboard.note(run.record, when(run.record.started), host, locale)
-    Block.Item(List(Block.Paragraph(title)), action(run.id), note = note)
+    val chosen: Boolean = selected == run.id
+    Block.Item(List(Block.Paragraph(title)), actions(run.id), note = note, selected = chosen)
 
   // Whether two references are the same object, or both absent: how a board's published blocks
   // are known to be unchanged without comparing them.
@@ -388,16 +359,12 @@ final class Dashboard(locale: Locale[Phrases.Spoken] = Phrases.english):
       if items.nil then Sequence(Block.paragraph(Phrases.noRuns()))
       else Sequence(Block.Listing(false, items))
 
-    if listing != lastRuns then
-      lastRuns = listing
-      runs() = listing
+    runs.settle(listing)
 
     // Every run in flight is a card in the masthead, and gone once it finishes.
     val activities: List[Activity] = active.map(activityOf)
 
-    if activities != lastActivities then
-      lastActivities = activities
-      interface.activities() = activities.to[Sequence]
+    interface.activities.settle(activities.to[Sequence])
 
     selected.let: run =>
       val board = Server.board(run)

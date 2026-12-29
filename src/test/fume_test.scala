@@ -2219,19 +2219,20 @@ object Tests extends Suite(m"Fume tests"):
 
       test(m"Fume has words in every language Pyrocosm's interface is in, English by default"):
         def said(tongue: Optional[Text]): Text =
-          given Locale[Phrases.Spoken] = Phrases.locale(tongue)
+          given Locale[pyrocosm.Tongue.Chrome] =
+            pyrocosm.Tongue.locale(tongue.lay(Nil: List[Text])(List(_)))
+
           Phrases.noRuns()
 
-        ( Phrases.spoken.stdlib.size, pyrocosm.Tongue.chrome.all(Phrases.spoken.has(_)),
-          said(t"fr-CA"), said(t"ko"), said(t"nl"), said(Unset) )
+        (said(t"fr-CA"), said(t"ko"), said(t"nl"), said(Unset))
 
       . assert:
           _ ==
-            ( 13, true, t"Aucune exécution pour l'instant.", t"아직 실행이 없습니다.", t"No runs yet.",
+            ( t"Aucune exécution pour l'instant.", t"아직 실행이 없습니다.", t"No runs yet.",
               t"No runs yet." )
 
       test(m"a run's note is said in its reader's language, the names in it as they are"):
-        val japanese: Locale[Phrases.Spoken] = Phrases.locale(t"ja")
+        val japanese: Locale[pyrocosm.Tongue.Chrome] = pyrocosm.Tongue.locale(List(t"ja"))
         val totals = RunRecord.Totals(210, 3, 0, 1)
         val failed = record(t"a", Nil, t"failed").copy(totals = totals, invoker = RunRecord.human)
         val sent = record(t"a", Nil, t"aborted").copy(invoker = RunRecord.remote, client = t"desk")
@@ -2252,8 +2253,8 @@ object Tests extends Suite(m"Fume tests"):
           case _                        => Nil
 
         val english: List[Inline] = fume.Dashboard.tally(12, 3)
-        val korean: List[Inline] = fume.Dashboard.tally(12, 3, Phrases.locale(t"ko"))
-        val polish: List[Inline] = fume.Dashboard.tally(12, 3, Phrases.locale(t"pl"))
+        val korean: List[Inline] = fume.Dashboard.tally(12, 3, pyrocosm.Tongue.locale(List(t"ko")))
+        val polish: List[Inline] = fume.Dashboard.tally(12, 3, pyrocosm.Tongue.locale(List(t"pl")))
 
         ( numerals(english), numerals(korean), numerals(polish),
           english.exists(_ == Inline.Textual(t" passed, ")),
@@ -2267,7 +2268,7 @@ object Tests extends Suite(m"Fume tests"):
           dashboard.interface.panels.bind: (panel: pyrocosm.Panel) =>
             panel.title.lay(Nil: List[Text]) { title => List(Inline.plain(title)) }
 
-        val korean: fume.Dashboard = fume.Dashboard(Phrases.locale(t"ko"))
+        val korean: fume.Dashboard = fume.Dashboard(pyrocosm.Tongue.locale(List(t"ko")))
         val plain: fume.Dashboard = fume.Dashboard()
 
         ( words(korean), words(plain), korean.runs() == Sequence(Block.paragraph(t"아직 실행이 없습니다.")),
@@ -2276,21 +2277,21 @@ object Tests extends Suite(m"Fume tests"):
 
       . assert(_ == (List(t"실행"), List(t"Runs"), true, true, true))
 
-      test(m"a run in the list has one mark and its name, strong when it is the one selected"):
+      test(m"a run in the list has one mark and its name, as it is, whichever run is selected"):
         val run = record(t"a", Nil, t"passed")
 
         def marks(title: List[Inline]): Int = title.count:
           case Inline.Toned(_, List(Inline.Symbol(_))) => true
           case _                                       => false
 
-        val strong: Boolean = fume.Dashboard.title(run, true).exists:
+        val toned: Boolean = fume.Dashboard.title(run).exists:
           case Inline.Toned(_, List(Inline.Strong(_))) => true
           case _                                       => false
 
-        val plain: List[Inline] = fume.Dashboard.title(run, false)
-        (marks(plain), strong, Inline.plain(plain).contains(t"project"))
+        val plain: List[Inline] = fume.Dashboard.title(run)
+        (marks(plain), toned, Inline.plain(plain).contains(t"project"))
 
-      . assert(_ == (1, true, true))
+      . assert(_ == (1, false, true))
 
       test(m"a record round-trips through TEL"):
         val original: RunRecord = record(t"20231114-222000-abcd", List(tinySuite), t"passed")

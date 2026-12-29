@@ -41,7 +41,7 @@ import pyrocosm.Inline
 
 // The dashboard's charts: a tasseomancy drawing above each measurement table of a run, kept
 // current as its records arrive. Each is a Pyrocosm `Figure`, so it rides the web frontend's
-// socket; when new data still fits the axes, only the parts that changed are revised, and the
+// socket; when new data still fits the axes, only the parts that changed are sent, and the
 // axes hold still. Every chart is keyed by the table it stands above (`Charts.key`), which is
 // how `Blocks` places it; the terminal, which builds its blocks without figures, never sees
 // one.
@@ -54,20 +54,9 @@ import pyrocosm.Inline
 // group is the same colour. Which axis is last is the test's declaration's to say, and then
 // `Rotations`': the button beside the test in the dashboard turns its chart with its grid.
 object Charts:
-  // The dashboard's chart palette: a white ground with black axes and lettering, a faint grid,
-  // and a ramp from pale lime to deep blue for the series.
-  private def rgb(hex: Int): Color in Srgb =
-    Srgb(((hex >> 16) & 0xff)/255.0, ((hex >> 8) & 0xff)/255.0, (hex & 0xff)/255.0)
-
-  given palette: ChartPalette = new ChartPalette:
-    val series: Sequence[Color in Srgb] =
-      Sequence(rgb(0xcceeaa), rgb(0xa5d08a), rgb(0x74aaa9), rgb(0x568d9f), rgb(0x4d7298))
-
-    def background: Color in Srgb = rgb(0xffffff)
-    def foreground: Color in Srgb = rgb(0x000000)
-    def axis: Color in Srgb = rgb(0x000000)
-    def grid: Color in Srgb = rgb(0xe0e0e0)
-    def text: Color in Srgb = rgb(0x000000)
+  // The charts are in the page's own colours, which are its theme's, and so follow it into its
+  // dark mode and back (`Charting`).
+  given palette: ChartPalette = pyrocosm.Charting.palette()
 
   // The time unit a benchmark chart is drawn in, chosen for the chart's largest mean by the
   // thresholds `Figures.scaled` applies to a figure: µs, then ms past a tenth of a millisecond,
@@ -189,22 +178,9 @@ object Charts:
   def stressSeries(curves: List[Curve]): List[Dataset[Int, Double]] =
     curves.map: curve => Dataset(curve.name, curve.points.to[Sequence])
 
-  // The chart's lettering: Sono, from Google Fonts, at variable width — the face and axis the
-  // web front-end sets its labels in — and at the size those labels have on the page, since a
-  // drawing is shown at its own size.
-  private case class Link(text: Text)
-  private given Link is Abstractable across Urls to Text = _.text
-
-  private val sonoStylesheet: Text =
-    t"https://fonts.googleapis.com/css2?family=Sono:wght,MONO@200..800,0..1&display=swap"
-
-  private given (Typeface of "Sono") is Typesettable in Web =
-    Web.imported(Link(sonoStylesheet), phoenicia.Font.Coverage.Unknown)
-
-  private val sono: Font in Web =
-    unsafely(Web.font(Typeface["Sono"].face.varying(Face.Variation.Axis(t"MONO"), 0.0)))
-
-  private val labelSize: Double = 11.5
+  // The chart's lettering is the page's: its label face, which the page's stylesheet sets a
+  // chart in, at the size its labels have, since a drawing is shown at its own size.
+  private val labelSize: Double = pyrocosm.Charting.fontSize
   private val height: Double = 260.0
 
   // Fume's chart style: an ordinate label's baseline sits a little above its tick, and an
@@ -219,9 +195,9 @@ object Charts:
       barGap:        Double         = leastGap,
       smoothing:     Double         = 0.0 )
   extends Chart.Standard
-    ( width = width, height = height, font = sono, fontSize = labelSize, legend = legend,
-      abscissaTitle = abscissaTitle, ordinateTitle = ordinateTitle, markers = markers,
-      markerRadius = 2.1, smoothing = smoothing, barGap = barGap ):
+    ( width = width, height = height, font = pyrocosm.Charting.font, fontSize = labelSize,
+      legend = legend, abscissaTitle = abscissaTitle, ordinateTitle = ordinateTitle,
+      markers = markers, markerRadius = 2.1, smoothing = smoothing, barGap = barGap ):
 
     override def tickLabel(at: Chart.Anchoring, text: Text, axis: Chart.Axis, color: Color in Srgb)
     :   List[Svg.Figure] =
@@ -306,50 +282,24 @@ object Charts:
       ( abscissa = Calibration[Int](Calibration.Policy.Logarithmic),
         ordinate = Calibration[Double](Calibration.Policy.Exponential()) )
 
-  private def show(svg: Svg): Text = svg.in[Xml].show
-
-  private def partIds(drawing: Chart.Drawing): List[Text] =
-    drawing.parts.to[List].map: (pair: (Svg.Id, Svg.Figure)) => pair(0).text
-
-  // Applies a chart's revisions to its figure: each changed part with the whole drawing
-  // alongside, for a tab yet to show it — or the whole drawing when the axes moved, or when a
-  // part is new (a series that has just appeared), since a page can only replace what it has.
-  // A named method rather than a block lambda, which crashes the 3.9.0-p16 compiler inside
-  // implicit search.
-  private def revise
-    ( figure: pyrocosm.Figure, revisions: List[Chart.Revision], known: List[Text], whole: => Svg )
-  :   Unit =
-
-    lazy val drawing: Text = show(whole)
-
-    val fresh: Boolean = revisions.exists:
-      case Chart.Revision.Replace(id, _) => !known.has(id.text)
-      case _                             => false
-
-    if fresh then figure.redraw(drawing)
-    else revisions.each:
-      case Chart.Revision.Redraw(svg) => figure.redraw(show(svg))
-
-      case Chart.Revision.Replace(id, figure0) =>
-        figure.replace(id.text, figure0.in[Xml].show, drawing)
-
-  // A chart in hand: its figure, the drawing it was last revised from, and the data that
-  // drawing shows, so a refresh which brings nothing new sends nothing.
+  // A chart in hand: its plot, which is its figure on the page and sends what changes of it
+  // (`Charting.Plot`), the chart it was last revised from, and the data that chart shows, so a
+  // refresh which brings nothing new draws nothing.
   private enum Held:
     case Bench
-      ( figure: pyrocosm.Figure,
+      ( plot:   pyrocosm.Charting.Plot,
         chart:  Chart[List[Dataset[Text, Chart.Estimate]], Bars, Bars.Fit, Bars.Style],
         data:   BarData,
         axes:   List[Text] )
 
     case Stress
-      ( figure: pyrocosm.Figure,
+      ( plot:   pyrocosm.Charting.Plot,
         chart:  Chart[List[Dataset[Int, Double]], Lines, Lines.Fit, Lines.Style],
         curves: List[Curve] )
 
-  private def figureOf(held: Held): pyrocosm.Figure = held match
-    case Held.Bench(figure, _, _, _) => figure
-    case Held.Stress(figure, _, _)   => figure
+  private def plotOf(held: Held): pyrocosm.Charting.Plot = held match
+    case Held.Bench(plot, _, _, _) => plot
+    case Held.Stress(plot, _, _)   => plot
 
 final class Charts:
   import Charts.*
@@ -387,22 +337,23 @@ final class Charts:
           benchStyle(data0).legend == style.legend
 
       val next: Held.Bench = existing(key) { case held: Held.Bench => held } match
-        case Held.Bench(figure, chart, data0, axes0) if compatible(data0, axes0) =>
-          if data0 == data then Held.Bench(figure, chart, data, axes) else
-            val known = partIds(chart.drawing)
-            val (chart2, revisions) = chart.revise(benchSeries(data))
-            Charts.revise(figure, revisions, known, chart2.in[Svg])
-            Held.Bench(figure, chart2, data, axes)
+        case Held.Bench(plot, chart, data0, axes0) if compatible(data0, axes0) =>
+          if data0 == data then Held.Bench(plot, chart, data, axes) else
+            val (chart2, _) = chart.revise(benchSeries(data))
+            plot.show(chart2.drawing)
+            Held.Bench(plot, chart2, data, axes)
 
         case other =>
           val chart = benchSeries(data).chart(Bars())
-          val drawing: Text = chart.in[Svg].in[Xml].show
-          val figure: pyrocosm.Figure = other.let(figureOf(_)).or(pyrocosm.Figure(alt, drawing))
-          if other.present then figure.redraw(drawing)
-          Held.Bench(figure, chart, data, axes)
+
+          val plot: pyrocosm.Charting.Plot =
+            other.let(plotOf(_)).or(pyrocosm.Charting.Plot(alt, chart.drawing))
+
+          if other.present then plot.show(chart.drawing)
+          Held.Bench(plot, chart, data, axes)
 
       held(_.put(key, next))
-      next.figure
+      next.plot.figure
 
   // A stress chart: a point joins its test's curve at each concurrency step; a step beyond the
   // axes redraws them.
@@ -413,22 +364,23 @@ final class Charts:
 
       // A chart keeps its axes while its legend, and so its width, holds; a new curve redraws.
       val next: Held.Stress = existing(key) { case held: Held.Stress => held } match
-        case Held.Stress(figure, chart, curves0) if stressStyle(curves0).width == style.width =>
-          if curves0 == curves then Held.Stress(figure, chart, curves) else
-            val known = partIds(chart.drawing)
-            val (chart2, revisions) = chart.revise(stressSeries(curves))
-            Charts.revise(figure, revisions, known, chart2.in[Svg])
-            Held.Stress(figure, chart2, curves)
+        case Held.Stress(plot, chart, curves0) if stressStyle(curves0).width == style.width =>
+          if curves0 == curves then Held.Stress(plot, chart, curves) else
+            val (chart2, _) = chart.revise(stressSeries(curves))
+            plot.show(chart2.drawing)
+            Held.Stress(plot, chart2, curves)
 
         case other =>
           val chart = stressSeries(curves).chart(stressLines)
-          val drawing: Text = chart.in[Svg].in[Xml].show
-          val figure: pyrocosm.Figure = other.let(figureOf(_)).or(pyrocosm.Figure(alt, drawing))
-          if other.present then figure.redraw(drawing)
-          Held.Stress(figure, chart, curves)
+
+          val plot: pyrocosm.Charting.Plot =
+            other.let(plotOf(_)).or(pyrocosm.Charting.Plot(alt, chart.drawing))
+
+          if other.present then plot.show(chart.drawing)
+          Held.Stress(plot, chart, curves)
 
       held(_.put(key, next))
-      next.figure
+      next.plot.figure
 
   // Every measurement table of the run with data, charted, by key. Charts persist across
   // refreshes, so their figures are the same objects each time: a panel re-rendered from them
