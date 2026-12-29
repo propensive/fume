@@ -36,7 +36,6 @@ package fume
 import soundness.{Relay as _, *}
 
 import alphabets.hexLowerCase
-import backstops.silentBackstop
 import interpreters.posixInterpreter
 import logging.silentLogging
 import probably.TestEvent
@@ -45,6 +44,9 @@ import probably.TestEvent
 import pyrocosm.Tool
 import pyrocosm.decodables.boolean
 import pyrocosm.{Advert, Attend, Blobs, Channel, Classpaths, Machine, Peer, Swarm, Swarming}
+// The command line as every Pyrocosm tool reads it: the body of a command with its output, the
+// words which are operands, the options a command does not take, and a repeatable flag.
+import pyrocosm.{ambient, operands, strays, Repeated}
 import systems.javaBaseSystem
 import threads.platformThreads
 
@@ -306,6 +308,33 @@ object ui:
       ( t"coverageOptions",
         t"compiler options, space-separated, the code named by --coverage was compiled with" )
 
+// The options which take a value, in whichever subcommand: what tells a selection term from
+// the word after `--classpath` or `--tag` (`operands`), since nothing else on a command line
+// says which it is. A setting is read with a value even where its meaning is yes or no, as
+// `--fail-fast` is.
+private val valued: List[Flag | Setting] =
+  List
+    ( ui.Classpath, ui.Suite, ui.Kind, ui.Tag, ui.Axis, ui.Exclude, ui.FailFast, ui.MaxLoad,
+      ui.DurationScale, ui.Target, ui.Machine, ui.ListenPort, ui.McpPort, ui.Retention,
+      ui.Timeout, ui.Coverage, ui.CoverageOptions, ui.Program, ui.Platform )
+
+// The options each subcommand takes, for it to refuse any other (`strays`): an option nothing
+// reads would otherwise be dropped without a word, and a mistyped `--fail-fats` run every test.
+// The settings of the daemon's services are no one subcommand's, and are taken by them all.
+private val switches: List[Flag | Setting] = List(ui.Test, ui.Bench, ui.Stress, ui.Profile)
+private val forking: List[Flag | Setting] = List(ui.Fork)
+private def runOptions: List[Flag | Setting] = valued + switches + forking + serviceOptions
+
+private val listing: List[Flag | Setting] =
+  List(ui.Classpath, ui.Suite, ui.Kind, ui.Tag, ui.Axis, ui.Exclude, ui.Axes, ui.Tags, ui.Scan)
+
+private def listOptions: List[Flag | Setting] = listing + switches + forking + serviceOptions
+private val watching: List[Flag | Setting] = List(ui.Classpath, ui.Suite, ui.FailFast)
+private def watchOptions: List[Flag | Setting] = watching + switches + serviceOptions
+private val listening: List[Flag | Setting] = List(ui.ListenPort)
+private def listenOptions: List[Flag | Setting] = listening + serviceOptions
+private def serviceOptions: List[Flag | Setting] = Fume.serviceSettings
+
 // Reads all four kind switches — unconditionally, so that every one of them registers for
 // tab-completion (see the note in `runClient`) — and yields the `kind:` terms they select.
 private def selectedKinds(using Cli, Interpreter): List[Text] =
@@ -334,6 +363,10 @@ object Client uses parasite.threads, surveillance.Watcher:
     // then `fume.*` system properties, `FUME_*` environment variables, the project's
     // `.pyrocosm/fume/config.tel` — resolved from the INVOCATION's working directory (each
     // daemon client has its own), never the daemon process's — and the user's own.
+    // What escapes a command is reported, on standard error and with `Tool.Crashed`, and never
+    // silently.
+    given Backstop = Fume.backstop
+
     // The completions executive supervises under the global `threads`, a capability it declares it
     // uses; `cli` takes a pure executive, so it is vouched pure here.
     given executive: exoskeleton.executives.CompletionsExecutive =
@@ -371,7 +404,8 @@ private def dispatch()
 
     val suite: Prospective[Text] = suiteFlag(classpath)
     val kinds: List[Text] = selectedKinds + kindSetting().lay(Nil: List[Text])(List(_))
-    val words: List[Text] = Selection.words(rest.map { (argument: Argument) => argument() })
+    val terms: List[Text] = selectionTerms(rest)
+    val words: List[Text] = Selection.words(rest.map { (argument: Argument) => argument() }, terms)
     val tags: Prospective[Repeated] = tagFlag(classpath)
     val axes: Prospective[Repeated] = axisFlag(classpath, words)
     val excludes: Prospective[Repeated] = excludeFlag(classpath)
@@ -383,7 +417,7 @@ private def dispatch()
     val covered: Prospective[Repeated] = coverageFlag(classpath)
     val coverageOptions: Optional[Text] = ui.CoverageOptions()
     val fork: Boolean = ui.Fork().present
-    val terms: List[Text] = selectionTerms(rest)
+    val unknown: List[Text] = rest.strays(runOptions)
     val executors: List[Executor] = Executor.all(machines())
     val where: Optional[Text] = machineSetting(executors)
 
@@ -395,8 +429,14 @@ private def dispatch()
 
     completeTerms(classpath, rest)
 
+    // An `execute` of its own, and not `ambient`: the flags read above as `Prospective`s are
+    // resolved inside it, which only `execute` itself allows. Its `Stdio` is sealed as
+    // `ambient` seals one, since it outlives the command it prints for; and as a value, which
+    // the given is then only another name for, so that a task which prints holds the sealed
+    // streams and not the invocation they were asked of.
     execute:
-      given Stdio = summon[Invocation].stdio
+      val stdio: Stdio = scala.caps.unsafe.unsafeAssumePure(Tool.stdio)
+      given Stdio = stdio
 
       // A program is run where it is: another machine has neither it nor what runs it.
       val machine: Optional[Machine] =
@@ -404,6 +444,9 @@ private def dispatch()
         else where.let: name => executors.seek(_.machine.name == name).let(_.machine)
 
       classpath match
+        case _ if !unknown.nil =>
+          Fume.misuse(t"fume [run] [options] [terms...]", unknown)
+
         case _ if program.absent && where.present && machine.absent =>
           Render.announce
             ( t"no machine named ${where.or(t"")} is on the swarm or declared",
@@ -1313,7 +1356,7 @@ private def dispatch()
                   path.let: path =>
                     Render.announce(t"the stack trace is in ${path.encode}, and follows:")
 
-                  trace.cut(t"\n").each: (line: Text) => Out.println(line)
+                  trace.cut(t"\n").each: (line: Text) => Err.println(line)
 
                 val totals: Optional[Doc.Totals] =
                   if ran == 0 then Unset else
@@ -1364,7 +1407,7 @@ private def dispatch()
             // `0 of 0 suites passed` would read like a clean run; nothing ran at all. This
             // is the shape of an abort — Ctrl+C at the load gate, or before the first suite
             // began — and of a selection that admitted no suite.
-            Render.announce:
+            Render.conclude:
               if ran == 0 then t"no tests were run" else t"${ran - failures} of $ran suites passed"
 
             // Last, so that it is the line a CI log ends on.
@@ -1382,9 +1425,11 @@ private def dispatch()
           Tool.Missing
 
   arguments match
-    // `fume -<flag>…` — a leading flag that `Fume.standard` did not consume (`--version` is
-    // handled there, before this dispatch is reached). This case fires only when the first
-    // token is a FLAG (`head` begins with `-`), which cannot be a subcommand.
+    // `fume -<flag>…` — a leading flag that `Fume.standard` did not consume (`--version` and
+    // `--help` are handled there, before this dispatch is reached). The first word is a FLAG
+    // (`head` begins with `-`), which cannot be a subcommand, so it belongs to what a bare
+    // `fume` does, which is to run: `fume -c x.jar` is `fume run -c x.jar`, and a flag `run`
+    // does not take is refused as `run` refuses it.
     //
     // It is matched FIRST so that, when the word being completed is a flag, the subcommand
     // patterns below are never evaluated. Matching a `Subcommand` also SUGGESTS it, and a
@@ -1394,7 +1439,7 @@ private def dispatch()
     // all. Ordering costs nothing at run time: a subcommand never begins with `-`, so no
     // invocation changes meaning.
     case Argument(head) :: _ if head.starts(t"-") =>
-      execute(usage())
+      runSelection(arguments)
 
     // `fume run [-c CLASSPATH] [-s SUITE] [--test|--bench|--stress|--profile] [--fail-fast]
     // [TERMS…]` — run every test, benchmark, stress test and profile admitted by the
@@ -1417,7 +1462,9 @@ private def dispatch()
       val classpath: Optional[LocalClasspath] = classpathSetting()
       val suite: Prospective[Text] = suiteFlag(classpath)
       val kinds: List[Text] = selectedKinds + kindSetting().lay(Nil: List[Text])(List(_))
-      val words: List[Text] = Selection.words(rest.map { (argument: Argument) => argument() })
+      val terms: List[Text] = selectionTerms(rest)
+      val raw: List[Text] = rest.map { (argument: Argument) => argument() }
+      val words: List[Text] = Selection.words(raw, terms)
       val tags: Prospective[Repeated] = tagFlag(classpath)
       val axes: Prospective[Repeated] = axisFlag(classpath, words)
       val excludes: Prospective[Repeated] = excludeFlag(classpath)
@@ -1425,14 +1472,19 @@ private def dispatch()
       val showTags: Boolean = ui.Tags().present
       val scan: Boolean = ui.Scan().present
       val fork: Boolean = ui.Fork().present
-      val terms: List[Text] = selectionTerms(rest)
+      val unknown: List[Text] = rest.strays(listOptions)
 
       completeTerms(classpath, rest)
 
+      // As `run` does, for its `Prospective`s.
       execute:
-        given Stdio = summon[Invocation].stdio
+        val stdio: Stdio = scala.caps.unsafe.unsafeAssumePure(Tool.stdio)
+        given Stdio = stdio
 
         classpath match
+          case _ if !unknown.nil =>
+            Fume.misuse(t"fume list [options] [terms...]", unknown)
+
           case classpath: LocalClasspath =>
             val suites: List[Text] = selectSuites(classpath, suite())
 
@@ -1530,10 +1582,11 @@ private def dispatch()
 
     // `fume mcp` — where the MCP server is: the daemon serves it for as long as it lives, so
     // there is nothing to start.
-    case ui.Mcp() :: _ =>
-      execute:
-        given Stdio = summon[Invocation].stdio
+    case ui.Mcp() :: rest =>
+      val unknown: List[Text] = rest.strays(serviceOptions)
+      val surplus: Boolean = !rest.operands(valued).nil
 
+      ambient:
         // The service is started with the daemon, which the first invocation may have only
         // just done: its port is waited for briefly before it is said not to be served.
         def port(tries: Int): Optional[Int] = fume.McpServer.service.bound match
@@ -1545,33 +1598,40 @@ private def dispatch()
               snooze(0.1*Second)
               port(tries - 1)
 
-        port(20) match
-          case port: Int =>
-            Render.announce(t"serving MCP at http://localhost:$port/mcp while the daemon runs")
+        if !unknown.nil || surplus then Fume.misuse(t"fume mcp", unknown)
+        else
+          // Where it is served is what was asked, and is said on standard output.
+          port(20) match
+            case port: Int =>
+              Render.conclude(t"serving MCP at http://localhost:$port/mcp while the daemon runs")
 
-            Render.announce:
-              t"the machine's Pyrocosm hub serves it with every tool's, at its own /mcp"
+              Render.conclude:
+                t"the machine's Pyrocosm hub serves it with every tool's, at its own /mcp"
 
-          case _ =>
-            Render.announce(t"the MCP server is not being served: its port could not be taken")
+            case _ =>
+              Render.announce(t"the MCP server is not being served: its port could not be taken")
 
-        Exit.Ok: Exit
+          Exit.Ok: Exit
 
     // `fume listen [--listen-port]` — accept runs from controllers on other machines until
     // Ctrl+C, as the daemon does for as long as it lives when a config says `listen`. The
     // listener is advertised on the swarm, so a machine which has joined this one finds it by
     // name; `fume swarm invite` is how it joins.
-    case ui.Listen() :: _ =>
+    case ui.Listen() :: rest =>
       val port: Int = ui.ListenPort() match
         case text: Text => safely(text.as[Int]).or(Relay.port)
         case _          => Relay.port
 
+      val unknown: List[Text] = rest.strays(listenOptions)
+      val surplus: Boolean = !rest.operands(valued).nil
+
+      // An `execute` of its own: the body traps the interrupt through the `Cli`, which
+      // `ambient` is given too, and separation checking refuses that.
       execute:
-        given Stdio = summon[Invocation].stdio
+        val stdio: Stdio = scala.caps.unsafe.unsafeAssumePure(Tool.stdio)
+        given Stdio = stdio
         import probates.cancelProbate
 
-        val stdio: Stdio = summon[Stdio]
-        val tty: Boolean = summon[Resident].cliInput == ethereal.Terminus.Terminal
         val aborted: Atomic[Boolean] = Atomic(false)
 
         trap:
@@ -1580,6 +1640,9 @@ private def dispatch()
             Signal.Response.Accept
 
         safely(Peer.identity) match
+          case _ if !unknown.nil || surplus =>
+            Fume.misuse(t"fume listen [--listen-port <port>]", unknown)
+
           case identity: Peer.Identity =>
             Render.announce(t"this machine's identity is ${Peer.render(identity.fingerprint)}")
             Render.announce(t"listening for fume controllers on port $port (Ctrl+C to stop)")
@@ -1611,19 +1674,20 @@ private def dispatch()
 
             Tool.RemoteFailed
 
-    case ui.Watch() :: _ =>
+    case ui.Watch() :: rest =>
       val classpath: Optional[LocalClasspath] = classpathSetting()
       val suite: Prospective[Text] = suiteFlag(classpath)
       val kinds: List[Text] = selectedKinds
       val failFast: Boolean = ui.FailFast().or(false)
+      val unknown: List[Text] = rest.strays(watchOptions)
 
-      execute:
-        given Stdio = summon[Invocation].stdio
-
+      ambient:
         classpath match
+          case _ if !unknown.nil =>
+            Fume.misuse(t"fume watch [options]", unknown)
+
           case classpath: LocalClasspath =>
-            Render.announce(t"'watch' is not yet implemented", FumeBolts(FumeBolts.unimplemented))
-            Tool.Unimplemented
+            Fume.unimplemented(t"fume watch")
 
           case _ =>
             Render.announce
@@ -1636,19 +1700,18 @@ private def dispatch()
     case Nil =>
       runSelection(List())
 
+    // Any other first word is a subcommand Fume does not have.
     case _ =>
-      execute(usage())
+      usage()
 
-// The command bodies below take the ambient `Invocation` (a tracked capability). Its
-// `WorkingDirectory` still resolves THROUGH it automatically, via the `WorkingDirectory.Provider`
-// given in that type's companion, which extracts the invocation's pure member.
-//
-// `Stdio` no longer does: `Invocation` now extends `Stdio` directly (and `Stdio.Provider` moved
-// up to `Cli`), so the ambient invocation itself is the nearest `Stdio` candidate — and being a
-// tracked capability, it cannot flow into the PURE `Stdio` that `Out.println` demands under
-// capture checking. Every printing scope therefore binds `given Stdio = invocation.stdio`
-// explicitly: `stdio` is the invocation's pure member, so this is an ordinary projection, not
-// purity laundering (no `unsafeAssumePure` anywhere).
+// Each command's body is given to `ambient`, which is where its `Stdio` is from: the
+// invocation's, plain where its output is not a terminal or `NO_COLOR` is set, and sealed as
+// the pure `Stdio` which `Out.println` and `Err.println` demand under capture checking. With it
+// come the invocation's `Console`, `Environment` and `WorkingDirectory`, sealed the same way.
+// `run` and `list` have an `execute` of their own, since they resolve flags inside it, and
+// `listen`, which traps an interrupt; each takes the same `Stdio` from `Tool.stdio`. What a
+// command was asked for is printed on standard output, and everything said about it —
+// progress, a failure, a command line not understood — on standard error.
 
 // Reads `--classpath`, with its operand completing as a PATHNAME: `Discoverable` now receives
 // the partially-typed operand text (soundness#1859), so completion delegates to
@@ -1828,39 +1891,15 @@ private def completeTerms(classpath: Optional[LocalClasspath], rest: List[Argume
 :   Unit =
 
   classpath.let: cp =>
-    selectionArguments(rest).each: argument =>
+    rest.operands(valued).each: argument =>
       summon[Cli].suggest(argument, Suggest.terms(argument(), Suites.catalogue(cp).tests), t"", t"")
 
-// The raw Probably selection terms: every argument after the subcommand that is neither a flag
-// nor the operand of a value-taking flag. This does NOT interpret the terms — they are
-// forwarded verbatim to each suite — it only separates them from fume's own flags.
-private def selectionArguments(rest: List[Argument]): List[Argument] =
-  val valueFlags: List[Flag] =
-    List(ui.Classpath.flag, ui.Suite, ui.Kind.flag, ui.Tag, ui.Axis, ui.Exclude, ui.FailFast.flag,
-         ui.MaxLoad.flag, ui.DurationScale.flag, ui.Target.flag, ui.Machine.flag,
-         ui.ListenPort.flag, ui.McpPort.flag, ui.Retention.flag, ui.Timeout.flag,
-         ui.Coverage, ui.CoverageOptions.flag, ui.Program.flag, ui.Platform.flag)
-
-  def recur(args: List[Argument], terms: List[Argument]): List[Argument] = args match
-    case head :: tail =>
-      if head().starts(t"-") then
-        // A value-taking flag consumes the argument after it (unless written `--flag=value`,
-        // which is a single argument); every other flag consumes nothing.
-        val operand =
-          valueFlags.exists(_.matches(head)) && !head().contains(t"=")
-
-        recur(if operand then tail match { case _ :: tail2 => tail2; case _ => tail } else tail,
-              terms)
-      else
-        recur(tail, head :: terms)
-
-    case _ =>
-      terms.reverse
-
-  recur(rest, List())
-
+// The raw Probably selection terms: every argument after the subcommand that is neither an
+// option nor the value of one which takes a value, as Pyrocosm's `operands` tells them apart.
+// This does NOT interpret the terms — they are forwarded verbatim to each suite — it only
+// separates them from fume's own flags.
 private def selectionTerms(rest: List[Argument]): List[Text] =
-  selectionArguments(rest).map: (argument: Argument) => argument()
+  rest.operands(valued).map: (argument: Argument) => argument()
 
 // The suites the selection admits: those on the classpath the terms reach (every suite, for
 // no terms), narrowed to `--suite` when given. Empty means nothing to run.
@@ -1932,9 +1971,9 @@ private def invokeSuite
 // capture sets do not reconcile.
 private def terminalWidth()(using Environment): Int = Fume.columns
 
-private def usage()(using invocation: Invocation): Tool.UsageError.type =
-  given Stdio = invocation.stdio
-  Fume.usage(List(ui.Run, ui.List, ui.Watch, ui.Listen, ui.Mcp))
+// A first word which is no subcommand: the usage every tool prints, on standard error.
+private def usage()(using Cli, Resident): Execution =
+  ambient(Fume.usage(List(ui.Run, ui.List, ui.Watch, ui.Listen, ui.Mcp)))
 
 // The controller's view of a remote run as its frames arrive: which suite is open, what the
 // model held before it, and the tallies. One object, so the consuming task captures a single

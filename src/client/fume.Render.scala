@@ -60,13 +60,24 @@ object Render:
   //
   // A failure is announced after its code's label, `↯/f.31.3 no test suites were found…`, as
   // fulminate labels an error's message (see `FumeBolts`).
+  //
+  // An announcement is said about the run, and is not what the run was asked for, so it is
+  // printed on standard error: progress and failures alike, which leaves standard output to
+  // the report.
   def announce(message: Text, code: Optional[fulminate.Bolt] = Unset)(using Stdio, Environment)
   :   Unit =
 
     val line: Text = code.lay(message) { code => t"${code.label} $message" }
 
-    if pyrocosm.Invoker.detect.terse then Out.println(line)
-    else Out.println(e"$Bold(${Fg(Palette.white)}($line))")
+    if pyrocosm.Invoker.detect.terse then Err.println(line)
+    else Err.println(e"$Bold(${Fg(Palette.white)}($line))")
+
+  // What a command was asked for, where that is a sentence rather than a report: how many
+  // suites passed, or where the MCP server is. It is written as an announcement is, but on
+  // standard output, which is for what a command was asked for.
+  def conclude(message: Text)(using Stdio, Environment): Unit =
+    if pyrocosm.Invoker.detect.terse then Out.println(message)
+    else Out.println(e"$Bold(${Fg(Palette.white)}($message))")
 
   // The column which absorbs a table's spare width: elastic from its natural content width
   // with NO maximum, so `Flex.solve` hands it everything the rigid columns leave and the

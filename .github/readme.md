@@ -15,6 +15,7 @@ so the subcommands and configuration files every Pyrocosm tool shares are fume's
 
 ```sh
 fume run -c out.jar                     # run everything on the classpath
+fume -c out.jar                         # the same: running is what a bare `fume` does
 fume run -c out.jar --bench             # only benchmarks
 fume run -c out.jar json/* 'N<=64'      # a path glob and an axis constraint
 fume list -c out.jar                    # enumerate tests without running them
@@ -33,6 +34,36 @@ fume about                              # fume's version, and the daemon serving
 fume --version                          # the version alone
 fume quit                               # stop the daemon, and any dashboard it serves
 ```
+
+Running is what `fume` does when it is given no subcommand, so a bare `fume` runs the
+classpath its configuration names, and a command line which begins with an option is `run`'s:
+`fume -c out.jar --bench` is `fume run -c out.jar --bench`. An option a subcommand does not take
+is refused, with status 2, rather than ignored, and so is a first word which is no subcommand;
+`fume help`, `fume --help` and `fume <subcommand> --help` say what there is.
+
+What was asked for is printed on standard output: the report of a run and its count of suites
+which passed, the lines of `fume list`, a record of coverage. What fume says about the run is
+printed on standard error: its progress, a failure after its code (`↯/f.31.3 no test suites
+were found on the classpath`), and a command line it did not understand. So `fume run >
+report.txt` keeps the report and still shows the progress.
+
+Fume ends with status 0 when every suite passed, and otherwise with one of these:
+
+| Status | Meaning |
+|---|---|
+| 1 | one or more tests failed |
+| 2 | the command line was not understood |
+| 3 | no `--classpath` was specified, or an entry was unreadable |
+| 11 | the machine named by `--machine` is neither on the swarm nor declared |
+| 12 | `fume listen` could not create this machine's identity |
+| 15 | the subcommand is not implemented yet (`watch`) |
+| 18 | the command failed unexpectedly |
+| 32 | no test suites were found on the classpath |
+| 33 | the run did not finish within its `--timeout` |
+| 34 | the code named by `--coverage` could not be covered |
+
+Statuses 1 to 31 are the same in every Pyrocosm tool; 32 and above are fume's own. A run
+stopped with Ctrl+C prints its partial report, and ends with 1 if a test had failed by then.
 
 The non-flag arguments to `run`, `list` and `watch` are selection terms — 6-hex-digit
 test ids, monikers, name/path globs, and axis constraints (`parser=jacinta,merino`, `N=4..64`,

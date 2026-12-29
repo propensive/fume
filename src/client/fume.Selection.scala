@@ -34,15 +34,6 @@ package fume
 
 import soundness.*
 
-
-// Every operand of a REPEATABLE flag (`--tag a --tag b`), where the `Text` topic reads only
-// the first occurrence's.
-object Repeated:
-  given interpretable: Repeated is Interpretable = arguments =>
-    Repeated(arguments.map { (argument: Argument) => argument() })
-
-case class Repeated(values: List[Text])
-
 // The selection vocabulary fume adds over Probably's positional terms: flag spellings that
 // give tab-completion a clear anchor, each LOWERED to the positional wire term the suite
 // parses, so that suites see one grammar however the user spelt it. Pure, and unit-tested.
@@ -72,10 +63,11 @@ object Selection:
 
   // The same lowering read straight off the raw words after the subcommand — for completion,
   // which needs the OTHER arguments' meaning without a parsed command line: which tests are
-  // identified, and which kinds and tags narrow them. Flags fume's grammar does not know
-  // consume nothing; its own value-taking flags consume the following word (or their `=`
-  // suffix), and the operands of `--classpath`, `--suite` and the settings are skipped.
-  def words(arguments: List[Text]): List[Text] =
+  // identified, and which kinds and tags narrow them. The kind switches and the values of
+  // `--kind`, `--tag`, `--axis` and `--exclude` are read from the words; a value follows its
+  // flag as the next word, or as its `=` suffix. The positional `terms` are given, since which
+  // of the other words they are is Pyrocosm's to say (`operands`), for every option at once.
+  def words(arguments: List[Text], terms: List[Text]): List[Text] =
     def value(flag: Text, next: List[Text]): (Optional[Text], List[Text]) =
       if flag.contains(t"=") then (flag.after(flag.offsetOf("=").or(Prim)), next)
       else next match
@@ -85,14 +77,14 @@ object Selection:
     def named(flag: Text, long: Text, short: Text): Boolean =
       flag == t"--$long" || flag.starts(t"--$long=") || flag == t"-$short"
 
-    // Each of the five is gathered newest first, and put in the order written at the end.
+    // Each of the four is gathered newest first, and put in the order written at the end. A
+    // word which is none of their flags is passed over: another option, its value, or a term.
     def recur
       ( remaining: List[Text],
         kinds:     List[Text],
         tags:      List[Text],
         axes:      List[Text],
-        excludes:  List[Text],
-        terms:     List[Text] )
+        excludes:  List[Text] )
     :   List[Text] =
 
       remaining match
@@ -100,38 +92,26 @@ object Selection:
           val switch: Boolean = kindNames.exists: kind => flag == t"--$kind"
 
           if switch
-          then recur(tail, flag.skip(2) :: kinds, tags, axes, excludes, terms)
+          then recur(tail, flag.skip(2) :: kinds, tags, axes, excludes)
           else if named(flag, t"kind", t"k") then
             val (operand, rest) = value(flag, tail)
-            recur(rest, operand.lay(kinds)(_ :: kinds), tags, axes, excludes, terms)
+            recur(rest, operand.lay(kinds)(_ :: kinds), tags, axes, excludes)
           else if named(flag, t"tag", t"t") then
             val (operand, rest) = value(flag, tail)
-            recur(rest, kinds, operand.lay(tags)(_ :: tags), axes, excludes, terms)
+            recur(rest, kinds, operand.lay(tags)(_ :: tags), axes, excludes)
           else if named(flag, t"axis", t"a") then
             val (operand, rest) = value(flag, tail)
-            recur(rest, kinds, tags, operand.lay(axes)(_ :: axes), excludes, terms)
+            recur(rest, kinds, tags, operand.lay(axes)(_ :: axes), excludes)
           else if named(flag, t"exclude", t"x") then
             val (operand, rest) = value(flag, tail)
-            recur(rest, kinds, tags, axes, operand.lay(excludes)(_ :: excludes), terms)
-          else if skipped.has(flag) then
-            val following: List[Text] = tail match
-              case _ :: rest => rest
-              case _         => Nil
-
-            recur(following, kinds, tags, axes, excludes, terms)
+            recur(rest, kinds, tags, axes, operand.lay(excludes)(_ :: excludes))
           else
-            recur(tail, kinds, tags, axes, excludes, terms)
+            recur(tail, kinds, tags, axes, excludes)
 
-        case term :: tail =>
-          recur(tail, kinds, tags, axes, excludes, term :: terms)
+        case _ :: tail =>
+          recur(tail, kinds, tags, axes, excludes)
 
         case _ =>
-          lower(kinds.reverse, tags.reverse, axes.reverse, excludes.reverse, terms.reverse)
+          lower(kinds.reverse, tags.reverse, axes.reverse, excludes.reverse, terms)
 
-    recur(arguments, Nil, Nil, Nil, Nil, Nil)
-
-  // The value-taking flags whose operands are NOT selection terms, in the spellings that take
-  // the following word (an `--flag=value` spelling is one word, and consumes nothing).
-  private val skipped: List[Text] =
-    List(t"--classpath", t"-c", t"--suite", t"-s", t"--fail-fast", t"--max-load",
-         t"--duration-scale", t"--target", t"--coverage", t"--coverage-options")
+    recur(arguments, Nil, Nil, Nil, Nil)

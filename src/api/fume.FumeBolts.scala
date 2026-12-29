@@ -58,8 +58,9 @@ object FumeBolts:
   // fume's; an event consumer which failed; a suite a worker could not stream; a connection to
   // a worker lost, or a run it rejected; a connection which could not be made, carrying the
   // code of Pyrocosm's `Peer.Error`; a run which timed out; no classpath; an identity which
-  // could not be created; a subcommand not yet implemented; and a suite which could not be
-  // invoked.
+  // could not be created; and a suite which could not be invoked. Error 12, a subcommand not
+  // yet implemented, is retired, and its number is not to be used again: Pyrocosm says that
+  // now, for every tool, as `↯/f.14.2`.
   final val rejection     = 1
   final val noMachine     = 2
   final val noSuites      = 3
@@ -71,5 +72,4 @@ object FumeBolts:
   final val timedOut      = 9
   final val noClasspath   = 10
   final val identity      = 11
-  final val unimplemented = 12
   final val uninvocable   = 13

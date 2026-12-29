@@ -501,10 +501,11 @@ object Tests extends Suite(m"Fume tests"):
     val lowered: List[Text] =
       List(t"kind:bench", t"tag:slow", t"N=4", t"not:tag:flaky", t"parseJson", t"jacinta/**")
 
-    test(m"raw words lower the same way, skipping fume's other operands"):
-      Selection.words:
-        List(t"--bench", t"-t", t"slow", t"--axis=N=4", t"-x", t"tag:flaky", t"-c", t"out.jar",
-             t"--suite", t"x.Tests", t"parseJson", t"--fail-fast", t"--target=90", t"jacinta/**")
+    test(m"raw words lower the same way, with the terms they are given"):
+      Selection.words
+        ( List(t"--bench", t"-t", t"slow", t"--axis=N=4", t"-x", t"tag:flaky", t"-c", t"out.jar",
+               t"--suite", t"x.Tests", t"parseJson", t"--fail-fast", t"--target=90", t"jacinta/**"),
+          List(t"parseJson", t"jacinta/**") )
 
     . assert(_ == lowered)
 
@@ -2560,7 +2561,7 @@ object Tests extends Suite(m"Fume tests"):
         given Environment = name => if name == t"CLAUDECODE" then t"1" else Unset
         val buffer: java.io.ByteArrayOutputStream = java.io.ByteArrayOutputStream()
         val stream: java.io.PrintStream = java.io.PrintStream(buffer, true, "UTF-8")
-        given Stdio = Stdio(stream, null, null, termcapDefinitions.basicTermcap)
+        given Stdio = Stdio(null, stream, null, termcapDefinitions.basicTermcap)
         val message: Text = t"no test suites were found on the classpath"
         Render.announce(message, FumeBolts(FumeBolts.noSuites))
         buffer.toString("UTF-8").nn.tt.trim
@@ -2571,8 +2572,19 @@ object Tests extends Suite(m"Fume tests"):
         given Environment = name => if name == t"CLAUDECODE" then t"1" else Unset
         val buffer: java.io.ByteArrayOutputStream = java.io.ByteArrayOutputStream()
         val stream: java.io.PrintStream = java.io.PrintStream(buffer, true, "UTF-8")
-        given Stdio = Stdio(stream, null, null, termcapDefinitions.basicTermcap)
+        given Stdio = Stdio(null, stream, null, termcapDefinitions.basicTermcap)
         Render.announce(t"running a.Suite")
         buffer.toString("UTF-8").nn.tt.trim
 
       . assert(_ == t"running a.Suite")
+
+      test(m"what a command was asked for is concluded on standard output"):
+        given Environment = name => if name == t"CLAUDECODE" then t"1" else Unset
+        val buffer: java.io.ByteArrayOutputStream = java.io.ByteArrayOutputStream()
+        val stream: java.io.PrintStream = java.io.PrintStream(buffer, true, "UTF-8")
+        given Stdio = Stdio(stream, null, null, termcapDefinitions.basicTermcap)
+        Render.conclude(t"2 of 2 suites passed")
+        Render.announce(t"running a.Suite")
+        buffer.toString("UTF-8").nn.tt.trim
+
+      . assert(_ == t"2 of 2 suites passed")
