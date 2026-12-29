@@ -47,6 +47,22 @@ object Invoker:
   // The invoker a record names; a word no fume wrote is read as a human's.
   def of(word: Text): Invoker = all.seek(_.word == word).or(Human)
 
+  private val mutex: Mutex = Mutex()
+
+  // The icons read so far, by basename.
+  private val drawings: Registry.Shared[Text, Text] = Registry.Shared()
+
+  // An icon's SVG, from the client jar's `fume/` resources (the build puts `res/` on the
+  // classpath), read once: through the thread-context classloader, since under Burdock fume's
+  // own classes live in the launcher's sibling loader, which the system loader cannot see.
+  // One which could not be read is not remembered so, and is asked for again.
+  private def drawn(icon: Text): Optional[Text] =
+    mutex:
+      drawings(_.probe(icon, Unset)).or:
+        pyrocosm.Resources.text(t"fume/$icon.svg").let: svg =>
+          drawings(_.put(icon, svg))
+          svg
+
 // Who or what ran the `fume` command: an agent, when its environment says so — Codex sets
 // `CODEX_SANDBOX=1` and Claude Code `CLAUDECODE=1` — or otherwise a human; or another fume,
 // when this daemon is a worker running a selection sent to it by a controller. Recorded on
@@ -79,3 +95,8 @@ enum Invoker:
     case Codex  => t"codex"
     case Remote => Unset
     case Mcp    => t"mcp"
+
+  // The icon itself, as the SVG which draws it, for a page to draw inline: a page given a
+  // path instead would ask the dashboard for it, which answers beneath the prefix every tool's
+  // front-end has (`/fume`), where a path of fume's own is never found.
+  def drawing: Optional[Text] = icon.let(Invoker.drawn(_))

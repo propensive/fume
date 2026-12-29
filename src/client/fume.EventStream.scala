@@ -92,9 +92,6 @@ object EventStream:
   // are nobody's — is captured for the whole run and handed to `captured` at its end, never
   // shown as it happens: the invocation's terminal may be the board's, which stray output
   // would corrupt. Events travel the chunk chain.
-  // The exit status reported for an aborted run, conventionally 128 + SIGINT.
-  val abortExit: Int = 130
-
   // Whether the suites `loader` sees may be invoked repeatedly through it: Probably advertises
   // this with `Streamer.reentrant` (an older Probably, whose suites memoize their first runner,
   // lacks the method and needs a fresh loader per invocation).
@@ -207,7 +204,7 @@ object EventStream:
             else if abort() then
               consumer.cancel()
               producer.stop()
-              Outcome.Completed(abortExit)
+              Outcome.Completed(pyrocosm.Tool.Aborted.code)
             else
               spin()
 

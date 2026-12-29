@@ -39,7 +39,6 @@ import codepages.utf8Codepage
 import filesystemBackends.javaBaseFilesystem
 import logging.silentLogging
 import pyrocosm.{Block, Inline}
-import systems.javaBaseSystem
 
 // What a suite printed through the JVM's own streams while it ran in-process: never shown as
 // it happens, since the terminal may be the board's, but kept — appended to a log under the
@@ -50,8 +49,7 @@ object Captures:
     def lines: Int = out.cut(t"\n").count(_ != t"") + err.cut(t"\n").count(_ != t"")
 
   // The log every capture is appended to; `Unset` if the environment names no home for it.
-  def log(using Environment): Optional[Path on Linux] =
-    safely(Xdg.stateHome[Path on Linux] / "fume" / "output.log")
+  def log(using Environment): Optional[Path on Linux] = Fume.statePath(t"output.log")
 
   private def section(stream: Text, text: Text): Text =
     if text == t"" then t"" else t"[$stream]\n$text${if text.ends(t"\n") then t"" else t"\n"}"

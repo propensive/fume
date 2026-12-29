@@ -36,7 +36,6 @@ package fume
 import soundness.{Relay as _, *}
 
 import alphabets.hexLowerCase
-import backstops.silentBackstop
 import interpreters.posixInterpreter
 import logging.silentLogging
 import probably.TestEvent
@@ -45,6 +44,9 @@ import probably.TestEvent
 import pyrocosm.Tool
 import pyrocosm.decodables.boolean
 import pyrocosm.{Advert, Attend, Blobs, Channel, Classpaths, Machine, Peer, Swarm, Swarming}
+// The command line as every Pyrocosm tool reads it: the body of a command with its output, the
+// words which are operands, the options a command does not take, and a repeatable flag.
+import pyrocosm.{ambient, operands, strays, Repeated}
 import systems.javaBaseSystem
 import threads.platformThreads
 
@@ -65,23 +67,17 @@ val Fume: Tool =
       web   = fume.Dashboard.web,
       services = List(fume.Worker.service, fume.McpServer.service) )
 
-// The exit statuses fume can terminate with, declared as objects (a `Status` must be an
-// `object`, not a `val` — soundness#1811) so that the precise union of an `execute` block's
-// result type documents them: `Status.Admissible` reifies the union, and the manpage's EXIT
-// STATUS section is generated from it. Codes 0, 1 and 2 deliberately mirror `probably.Suite`'s
-// own exit protocol (0 = passed, 1 = test failures, 2 = the suite threw).
-object TestsFailed extends Status(1, t"one or more tests failed")
-object UsageError extends Status(2, t"the command line was not understood")
-object NoClasspath extends Status(3, t"no --classpath was specified, or an entry was unreadable")
-object NoSuites extends Status(4, t"no test suites were found on the classpath")
-object RunTimedOut extends Status(5, t"the run did not finish within its --timeout")
-object NoCoverage extends Status(6, t"the code named by --coverage could not be covered")
-object Unimplemented extends Status(10, t"this subcommand is not yet implemented")
-
-object NoMachine
-extends Status(11, t"the machine named by --machine is neither on the swarm nor declared")
-
-object RemoteFailed extends Status(12, t"the remote machine could not run the selection")
+// The exit statuses which are Fume's own, declared as objects (a `Status` must be an `object`,
+// not a `val` — soundness#1811) so that the precise union of an `execute` block's result type
+// documents them: `Status.Admissible` reifies the union, and the manpage's EXIT STATUS section
+// is generated from it. They are numbered from 32, in the order declared, which is the range a
+// tool has for its own (`Harness.statuses` checks it). What every tool can say has Pyrocosm's
+// status, whichever tool says it: tests which failed end with `Tool.Failed` (1), a command line
+// not understood with `Tool.UsageError` (2), and no classpath to find suites on with
+// `Tool.Missing` (3).
+object NoSuites extends Status(32, t"no test suites were found on the classpath")
+object RunTimedOut extends Status(33, t"the run did not finish within its --timeout")
+object NoCoverage extends Status(34, t"the code named by --coverage could not be covered")
 
 // Fume's user interface, in one namespace: its subcommands, flags and settings. The object
 // exists so each can carry its NATURAL name — `ui.Test`, `ui.Suite`, `ui.Classpath`,
@@ -111,9 +107,10 @@ object ui:
   // A `Setting`, not a `Flag`, so a project can fix its classpath once in
   // `.pyrocosm/fume/config.tel` (one `classpath` entry per line — see `pyrocosm.Tool`) instead of
   // repeating it on every invocation; `-c`/`--classpath` and the `fume.classpath`
-  // property/`FUME_CLASSPATH` variable override it, all as ':'-separated entries.
+  // property/`FUME_CLASSPATH` variable replace it, all as ':'-separated entries. Its text is
+  // read as a list of paths by where it was written (`classpathSetting`).
   val Classpath =
-    Setting[LocalClasspath]
+    Setting[Text]
       ( t"classpath",
         t"a jar or ':'-separated classpath holding compiled test suites",
         aliases = proscenium.List('c') )
@@ -241,12 +238,29 @@ object ui:
   // controllers on, and the port the daemon listens on when a config says `listen`.
   val Machine = Setting[Text](t"machine", t"run the selection on this machine of the swarm")
 
-  val ListenPort =
-    Setting[Text](t"listenPort", t"the port on which `fume listen` accepts other machines' runs")
+  val ListenPort: Tool.PortSetting =
+    Tool.port
+      ( t"listenPort",
+        pyrocosm.Ports.fumeListener,
+        t"the port on which `fume listen` accepts other machines' runs" )
+
+  // What else the listener reads (`Worker.service` declares them, with its port): the token a
+  // controller must present, as a file which holds it or as the token itself, in place of this
+  // machine's own; and the words which describe this machine to a controller.
+  val ListenToken =
+    Setting[Text]
+      ( t"listenToken",
+        t"the token `fume listen` expects of a controller: a file holding it, or the token" )
+
+  val Capability =
+    Setting[Text]
+      ( t"capability", t"words describing this machine to a controller, ':'-separated" )
 
   // The MCP server: `mcp-port` is the port the daemon serves it on, from its start. `retention`
   // is how many runs the runs directory keeps.
-  val McpPort = Setting[Text](t"mcpPort", t"the port on which the daemon serves the MCP server")
+  val McpPort: Tool.PortSetting =
+    Tool.port
+      ( t"mcpPort", pyrocosm.Ports.fumeMcp, t"the port on which the daemon serves the MCP server" )
 
   val Retention =
     Setting[Text](t"retention", t"how many runs to keep in the runs directory; 200 by default")
@@ -312,6 +326,34 @@ object ui:
       ( t"coverageOptions",
         t"compiler options, space-separated, the code named by --coverage was compiled with" )
 
+// The options which take a value, in whichever subcommand: what tells a selection term from
+// the word after `--classpath` or `--tag` (`operands`), since nothing else on a command line
+// says which it is. A setting is read with a value even where its meaning is yes or no, as
+// `--fail-fast` is.
+private val valued: List[Flag | Setting] =
+  List
+    ( ui.Classpath, ui.Suite, ui.Kind, ui.Tag, ui.Axis, ui.Exclude, ui.FailFast, ui.MaxLoad,
+      ui.DurationScale, ui.Target, ui.Machine, ui.ListenPort.setting, ui.ListenToken,
+      ui.Capability, ui.McpPort.setting, ui.Retention, ui.Timeout, ui.Coverage,
+      ui.CoverageOptions, ui.Program, ui.Platform )
+
+// The options each subcommand takes, for it to refuse any other (`strays`): an option nothing
+// reads would otherwise be dropped without a word, and a mistyped `--fail-fats` run every test.
+// The settings of the daemon's services are no one subcommand's, and are taken by them all.
+private val switches: List[Flag | Setting] = List(ui.Test, ui.Bench, ui.Stress, ui.Profile)
+private val forking: List[Flag | Setting] = List(ui.Fork)
+private def runOptions: List[Flag | Setting] = valued + switches + forking + serviceOptions
+
+private val listing: List[Flag | Setting] =
+  List(ui.Classpath, ui.Suite, ui.Kind, ui.Tag, ui.Axis, ui.Exclude, ui.Axes, ui.Tags, ui.Scan)
+
+private def listOptions: List[Flag | Setting] = listing + switches + forking + serviceOptions
+private val watching: List[Flag | Setting] = List(ui.Classpath, ui.Suite, ui.FailFast)
+private def watchOptions: List[Flag | Setting] = watching + switches + serviceOptions
+// `listen` takes the listener's settings, which its service declares.
+private def listenOptions: List[Flag | Setting] = serviceOptions
+private def serviceOptions: List[Flag | Setting] = Fume.serviceSettings
+
 // Reads all four kind switches — unconditionally, so that every one of them registers for
 // tab-completion (see the note in `runClient`) — and yields the `kind:` terms they select.
 private def selectedKinds(using Cli, Interpreter): List[Text] =
@@ -340,6 +382,10 @@ object Client uses parasite.threads, surveillance.Watcher:
     // then `fume.*` system properties, `FUME_*` environment variables, the project's
     // `.pyrocosm/fume/config.tel` — resolved from the INVOCATION's working directory (each
     // daemon client has its own), never the daemon process's — and the user's own.
+    // What escapes a command is reported, on standard error and with `Tool.Crashed`, and never
+    // silently.
+    given Backstop = Fume.backstop
+
     // The completions executive supervises under the global `threads`, a capability it declares it
     // uses; `cli` takes a pure executive, so it is vouched pure here.
     given executive: exoskeleton.executives.CompletionsExecutive =
@@ -377,7 +423,8 @@ private def dispatch()
 
     val suite: Prospective[Text] = suiteFlag(classpath)
     val kinds: List[Text] = selectedKinds + kindSetting().lay(Nil: List[Text])(List(_))
-    val words: List[Text] = Selection.words(rest.map { (argument: Argument) => argument() })
+    val terms: List[Text] = selectionTerms(rest)
+    val words: List[Text] = Selection.words(rest.map { (argument: Argument) => argument() }, terms)
     val tags: Prospective[Repeated] = tagFlag(classpath)
     val axes: Prospective[Repeated] = axisFlag(classpath, words)
     val excludes: Prospective[Repeated] = excludeFlag(classpath)
@@ -389,7 +436,7 @@ private def dispatch()
     val covered: Prospective[Repeated] = coverageFlag(classpath)
     val coverageOptions: Optional[Text] = ui.CoverageOptions()
     val fork: Boolean = ui.Fork().present
-    val terms: List[Text] = selectionTerms(rest)
+    val unknown: List[Text] = rest.strays(runOptions)
     val executors: List[Executor] = Executor.all(machines())
     val where: Optional[Text] = machineSetting(executors)
 
@@ -401,8 +448,14 @@ private def dispatch()
 
     completeTerms(classpath, rest)
 
+    // An `execute` of its own, and not `ambient`: the flags read above as `Prospective`s are
+    // resolved inside it, which only `execute` itself allows. Its `Stdio` is sealed as
+    // `ambient` seals one, since it outlives the command it prints for; and as a value, which
+    // the given is then only another name for, so that a task which prints holds the sealed
+    // streams and not the invocation they were asked of.
     execute:
-      given Stdio = summon[Invocation].stdio
+      val stdio: Stdio = scala.caps.unsafe.unsafeAssumePure(Tool.stdio)
+      given Stdio = stdio
 
       // A program is run where it is: another machine has neither it nor what runs it.
       val machine: Optional[Machine] =
@@ -410,6 +463,9 @@ private def dispatch()
         else where.let: name => executors.seek(_.machine.name == name).let(_.machine)
 
       classpath match
+        case _ if !unknown.nil =>
+          Fume.misuse(t"fume [run] [options] [terms...]", unknown)
+
         case _ if program.absent && where.present && machine.absent =>
           Render.announce
             ( t"no machine named ${where.or(t"")} is on the swarm or declared",
@@ -874,7 +930,7 @@ private def dispatch()
                   val suiteStarted: Instant over Unix = now()
 
                   val passed: Boolean =
-                    invokeSuite(running, head, args, fork, () => aborted(), journalId) == Exit.Ok
+                    invokeSuite(running, head, args, fork, () => aborted(), journalId)
 
                   Journal.record(journalId, head, passed, Unset, suiteStarted, Unset, false)
                   progress.end(head)
@@ -1319,7 +1375,7 @@ private def dispatch()
                   path.let: path =>
                     Render.announce(t"the stack trace is in ${path.encode}, and follows:")
 
-                  trace.cut(t"\n").each: (line: Text) => Out.println(line)
+                  trace.cut(t"\n").each: (line: Text) => Err.println(line)
 
                 val totals: Optional[Doc.Totals] =
                   if ran == 0 then Unset else
@@ -1370,7 +1426,7 @@ private def dispatch()
             // `0 of 0 suites passed` would read like a clean run; nothing ran at all. This
             // is the shape of an abort — Ctrl+C at the load gate, or before the first suite
             // began — and of a selection that admitted no suite.
-            Render.announce:
+            Render.conclude:
               if ran == 0 then t"no tests were run" else t"${ran - failures} of $ran suites passed"
 
             // Last, so that it is the line a CI log ends on.
@@ -1379,18 +1435,20 @@ private def dispatch()
               ( t"the run did not finish within ${Budget.show(deadline.or(0L))}",
                 FumeBolts(FumeBolts.timedOut) )
 
-            if timedOut() then RunTimedOut else if failures == 0 then Exit.Ok: Exit else TestsFailed
+            if timedOut() then RunTimedOut else if failures == 0 then Exit.Ok: Exit else Tool.Failed
 
         case _ =>
           Render.announce
             ( t"at least one --classpath must be specified", FumeBolts(FumeBolts.noClasspath) )
 
-          NoClasspath
+          Tool.Missing
 
   arguments match
-    // `fume -<flag>…` — a leading flag that `Fume.standard` did not consume (`--version` is
-    // handled there, before this dispatch is reached). This case fires only when the first
-    // token is a FLAG (`head` begins with `-`), which cannot be a subcommand.
+    // `fume -<flag>…` — a leading flag that `Fume.standard` did not consume (`--version` and
+    // `--help` are handled there, before this dispatch is reached). The first word is a FLAG
+    // (`head` begins with `-`), which cannot be a subcommand, so it belongs to what a bare
+    // `fume` does, which is to run: `fume -c x.jar` is `fume run -c x.jar`, and a flag `run`
+    // does not take is refused as `run` refuses it.
     //
     // It is matched FIRST so that, when the word being completed is a flag, the subcommand
     // patterns below are never evaluated. Matching a `Subcommand` also SUGGESTS it, and a
@@ -1400,7 +1458,7 @@ private def dispatch()
     // all. Ordering costs nothing at run time: a subcommand never begins with `-`, so no
     // invocation changes meaning.
     case Argument(head) :: _ if head.starts(t"-") =>
-      execute(usage())
+      runSelection(arguments)
 
     // `fume run [-c CLASSPATH] [-s SUITE] [--test|--bench|--stress|--profile] [--fail-fast]
     // [TERMS…]` — run every test, benchmark, stress test and profile admitted by the
@@ -1423,7 +1481,9 @@ private def dispatch()
       val classpath: Optional[LocalClasspath] = classpathSetting()
       val suite: Prospective[Text] = suiteFlag(classpath)
       val kinds: List[Text] = selectedKinds + kindSetting().lay(Nil: List[Text])(List(_))
-      val words: List[Text] = Selection.words(rest.map { (argument: Argument) => argument() })
+      val terms: List[Text] = selectionTerms(rest)
+      val raw: List[Text] = rest.map { (argument: Argument) => argument() }
+      val words: List[Text] = Selection.words(raw, terms)
       val tags: Prospective[Repeated] = tagFlag(classpath)
       val axes: Prospective[Repeated] = axisFlag(classpath, words)
       val excludes: Prospective[Repeated] = excludeFlag(classpath)
@@ -1431,14 +1491,19 @@ private def dispatch()
       val showTags: Boolean = ui.Tags().present
       val scan: Boolean = ui.Scan().present
       val fork: Boolean = ui.Fork().present
-      val terms: List[Text] = selectionTerms(rest)
+      val unknown: List[Text] = rest.strays(listOptions)
 
       completeTerms(classpath, rest)
 
+      // As `run` does, for its `Prospective`s.
       execute:
-        given Stdio = summon[Invocation].stdio
+        val stdio: Stdio = scala.caps.unsafe.unsafeAssumePure(Tool.stdio)
+        given Stdio = stdio
 
         classpath match
+          case _ if !unknown.nil =>
+            Fume.misuse(t"fume list [options] [terms...]", unknown)
+
           case classpath: LocalClasspath =>
             val suites: List[Text] = selectSuites(classpath, suite())
 
@@ -1518,28 +1583,29 @@ private def dispatch()
 
                 def recur(remaining: List[Text], failed: Boolean): Boolean = remaining match
                   case head :: tail =>
-                    recur(tail, invokeSuite(classpath, head, args, fork) != Exit.Ok || failed)
+                    recur(tail, !invokeSuite(classpath, head, args, fork) || failed)
 
                   case _ =>
                     failed
 
-                if recur(suites, false) then TestsFailed else (Exit.Ok: Exit)
+                if recur(suites, false) then Tool.Failed else (Exit.Ok: Exit)
 
           case _ =>
             Render.announce
               ( t"at least one --classpath must be specified", FumeBolts(FumeBolts.noClasspath) )
 
-            NoClasspath
+            Tool.Missing
 
     // `fume watch …` — as `run`, but watch the OUTPUT jars named by `--classpath` (something
     // else does the compiling) and rerun the selection whenever one changes.
 
     // `fume mcp` — where the MCP server is: the daemon serves it for as long as it lives, so
     // there is nothing to start.
-    case ui.Mcp() :: _ =>
-      execute:
-        given Stdio = summon[Invocation].stdio
+    case ui.Mcp() :: rest =>
+      val unknown: List[Text] = rest.strays(serviceOptions)
+      val surplus: Boolean = !rest.operands(valued).nil
 
+      ambient:
         // The service is started with the daemon, which the first invocation may have only
         // just done: its port is waited for briefly before it is said not to be served.
         def port(tries: Int): Optional[Int] = fume.McpServer.service.bound match
@@ -1551,33 +1617,42 @@ private def dispatch()
               snooze(0.1*Second)
               port(tries - 1)
 
-        port(20) match
-          case port: Int =>
-            Render.announce(t"serving MCP at http://localhost:$port/mcp while the daemon runs")
+        if !unknown.nil || surplus then Fume.misuse(t"fume mcp", unknown)
+        else
+          // Where it is served is what was asked, and is said on standard output.
+          port(20) match
+            case port: Int =>
+              Render.conclude(t"serving MCP at http://localhost:$port/mcp while the daemon runs")
 
-            Render.announce:
-              t"the machine's Pyrocosm hub serves it with every tool's, at its own /mcp"
+              Render.conclude:
+                t"the machine's Pyrocosm hub serves it with every tool's, at its own /mcp"
 
-          case _ =>
-            Render.announce(t"the MCP server is not being served: its port could not be taken")
+            case _ =>
+              Render.announce(t"the MCP server is not being served: its port could not be taken")
 
-        Exit.Ok: Exit
+          Exit.Ok: Exit
 
     // `fume listen [--listen-port]` — accept runs from controllers on other machines until
     // Ctrl+C, as the daemon does for as long as it lives when a config says `listen`. The
     // listener is advertised on the swarm, so a machine which has joined this one finds it by
     // name; `fume swarm invite` is how it joins.
-    case ui.Listen() :: _ =>
-      val port: Int = ui.ListenPort() match
-        case text: Text => safely(text.as[Int]).or(Relay.port)
-        case _          => Relay.port
+    case ui.Listen() :: rest =>
+      // The listener's port, and the reader of everything else it declares, whose flags are
+      // read here, while the command line is there to read. A port which is not one is
+      // refused, where it used to be taken for the default.
+      val port: Tool.Ported = Fume.port(ui.ListenPort)
+      Fume.declare()
+      val settings: Text -> Optional[Text] = Fume.reader(fume.Worker.service)
+      val unknown: List[Text] = rest.strays(listenOptions)
+      val surplus: Boolean = !rest.operands(valued).nil
 
+      // An `execute` of its own: the body traps the interrupt through the `Cli`, which
+      // `ambient` is given too, and separation checking refuses that.
       execute:
-        given Stdio = summon[Invocation].stdio
+        val stdio: Stdio = scala.caps.unsafe.unsafeAssumePure(Tool.stdio)
+        given Stdio = stdio
         import probates.cancelProbate
 
-        val stdio: Stdio = summon[Stdio]
-        val tty: Boolean = summon[Resident].cliInput == ethereal.Terminus.Terminal
         val aborted: Atomic[Boolean] = Atomic(false)
 
         trap:
@@ -1586,9 +1661,19 @@ private def dispatch()
             Signal.Response.Accept
 
         safely(Peer.identity) match
+          case _ if !unknown.nil || surplus =>
+            Fume.misuse
+              ( t"fume listen [--listen-port <port>] [--listen-token <token>] " +
+                  t"[--capability <words>]",
+                unknown )
+
+          case _ if !port.valid =>
+            Fume.misported(port)
+
           case identity: Peer.Identity =>
+            val number: Int = port.number.or(Relay.port)
             Render.announce(t"this machine's identity is ${Peer.render(identity.fingerprint)}")
-            Render.announce(t"listening for fume controllers on port $port (Ctrl+C to stop)")
+            Render.announce(t"listening for fume controllers on port $number (Ctrl+C to stop)")
 
             Render.announce:
               t"`fume swarm invite` here admits another machine, which then runs with --machine"
@@ -1600,7 +1685,7 @@ private def dispatch()
             // Vouched pure for the task, as above.
             val serve: () -> Unit =
               scala.caps.unsafe.unsafeAssumePure:
-                () => Fume.run(fume.Worker.service, port)
+                () => Fume.run(fume.Worker.service, number, settings)
 
             async:
               try serve() finally stopped() = true
@@ -1617,78 +1702,82 @@ private def dispatch()
 
             Tool.RemoteFailed
 
-    case ui.Watch() :: _ =>
+    case ui.Watch() :: rest =>
       val classpath: Optional[LocalClasspath] = classpathSetting()
       val suite: Prospective[Text] = suiteFlag(classpath)
       val kinds: List[Text] = selectedKinds
       val failFast: Boolean = ui.FailFast().or(false)
+      val unknown: List[Text] = rest.strays(watchOptions)
 
-      execute:
-        given Stdio = summon[Invocation].stdio
-
+      ambient:
         classpath match
+          case _ if !unknown.nil =>
+            Fume.misuse(t"fume watch [options]", unknown)
+
           case classpath: LocalClasspath =>
-            Render.announce(t"'watch' is not yet implemented", FumeBolts(FumeBolts.unimplemented))
-            Tool.Unimplemented
+            Fume.unimplemented(t"fume watch")
 
           case _ =>
             Render.announce
               ( t"at least one --classpath must be specified", FumeBolts(FumeBolts.noClasspath) )
 
-            NoClasspath
+            Tool.Missing
 
     // A bare `fume` runs: the workspace's `.pyrocosm/fume/config.tel` supplies the
     // classpath, so the zero-argument invocation is the everyday one.
     case Nil =>
       runSelection(List())
 
+    // Any other first word is a subcommand Fume does not have.
     case _ =>
-      execute(usage())
+      usage()
 
-// The command bodies below take the ambient `Invocation` (a tracked capability). Its
-// `WorkingDirectory` still resolves THROUGH it automatically, via the `WorkingDirectory.Provider`
-// given in that type's companion, which extracts the invocation's pure member.
-//
-// `Stdio` no longer does: `Invocation` now extends `Stdio` directly (and `Stdio.Provider` moved
-// up to `Cli`), so the ambient invocation itself is the nearest `Stdio` candidate — and being a
-// tracked capability, it cannot flow into the PURE `Stdio` that `Out.println` demands under
-// capture checking. Every printing scope therefore binds `given Stdio = invocation.stdio`
-// explicitly: `stdio` is the invocation's pure member, so this is an ordinary projection, not
-// purity laundering (no `unsafeAssumePure` anywhere).
+// Each command's body is given to `ambient`, which is where its `Stdio` is from: the
+// invocation's, plain where its output is not a terminal or `NO_COLOR` is set, and sealed as
+// the pure `Stdio` which `Out.println` and `Err.println` demand under capture checking. With it
+// come the invocation's `Console`, `Environment` and `WorkingDirectory`, sealed the same way.
+// `run` and `list` have an `execute` of their own, since they resolve flags inside it, and
+// `listen`, which traps an interrupt; each takes the same `Stdio` from `Tool.stdio`. What a
+// command was asked for is printed on standard output, and everything said about it —
+// progress, a failure, a command line not understood — on standard error.
 
 // Reads `--classpath`, with its operand completing as a PATHNAME: `Discoverable` now receives
 // the partially-typed operand text (soundness#1859), so completion delegates to
 // `Pathname.complete` — tilde expansion, resolution against the invocation's working
 // directory, and descent into a directory as it is typed, exactly as a positional path
 // argument completes.
+//
+// The classpath is a list of paths, read by Pyrocosm's rules for one (`Tool#paths`). One source
+// gives the whole list: the flag, the property or the variable, as ':'-separated entries, in
+// place of what a file configures, and the project's file in place of the user's. And a
+// relative entry means a different place by where it was written: under the directory the
+// command was run in if the invocation wrote it, and under the project's root if a
+// configuration file did, so that a project's `classpath` names the same jar wherever in the
+// project fume is run.
 private def classpathSetting()
-  ( using cli: Cli, interpreter: Interpreter, configurator: Configurator )
+  ( using cli: Cli, interpreter: Interpreter, configurator: Configurator, environment: Environment )
 :   Optional[LocalClasspath] =
 
-  // Only the (pure) directory name is captured by the lambdas below, not the `Cli` capability
+  // Only the (pure) directory name is captured by the lambda below, not the `Cli` capability
   // itself, which a pure `Discoverable` may not close over.
   val workingDirectory: Text = cli.workingDirectory.directory()
+  given wd: WorkingDirectory = () => workingDirectory
+  val pathnames: Text is Discoverable = (operand, tab) => Pathname.complete(operand, tab)
 
-  // Decodes ':'-separated entries to `LocalClasspath`, expanding `*` globs against the
-  // invocation's working directory (`Suites.expand`), so flags, environment variables and
-  // configuration values all accept e.g. `out/*/test/assembly.dest/out.jar`. Hellenism's own
-  // decodable is not used: it captures a `Tactic[Property.Error]` (reading the platform path
-  // separator as a system property), which the pure `Setting` read cannot supply — and it
-  // knows nothing of globs. As upstream, an entry ending `.jar` is a jar, anything else a
+  // Read once for its completions, which `Tool#list` does not take, and then as the list.
+  Tool.settingValue(ui.Classpath, pathnames)
+  val project: Tool.Project = Fume.project(workingDirectory)
+
+  // Each entry, now absolute, has its `*` globs expanded (`Suites.expand`), so that flags,
+  // environment variables and configuration values all accept e.g.
+  // `out/*/test/assembly.dest/out.jar`. An entry ending `.jar` is a jar, anything else a
   // directory.
-  given decodable: (LocalClasspath is Decodable in Text) = text =>
+  Fume.list(ui.Classpath).let: (listed: Tool.Sourced[List[Text]]) =>
     val expanded: List[Text] =
-      text.cut(t":").filter(_ != t"").bind[List[Text], Text, List[Text]]: (entry: Text) =>
-        Suites.expand(workingDirectory, entry)
+      project.paths(listed).bind[List[Text], Text, List[Text]]: (path: Path on Linux) =>
+        Suites.expand(workingDirectory, path.encode)
 
     LocalClasspath(expanded.map(Classpaths.entry(_))*)
-
-  given wd: WorkingDirectory = () => workingDirectory
-
-  given discoverable: (LocalClasspath is Discoverable) = (operand, tab) =>
-    Pathname.complete(operand, tab)
-
-  ui.Classpath()
 
 // Reads `--suite` as a `Prospective` handle (its value resolves now, in the pure section, but
 // is only USED inside `execute`), offering the suites discovered on the (already-read)
@@ -1834,39 +1923,15 @@ private def completeTerms(classpath: Optional[LocalClasspath], rest: List[Argume
 :   Unit =
 
   classpath.let: cp =>
-    selectionArguments(rest).each: argument =>
+    rest.operands(valued).each: argument =>
       summon[Cli].suggest(argument, Suggest.terms(argument(), Suites.catalogue(cp).tests), t"", t"")
 
-// The raw Probably selection terms: every argument after the subcommand that is neither a flag
-// nor the operand of a value-taking flag. This does NOT interpret the terms — they are
-// forwarded verbatim to each suite — it only separates them from fume's own flags.
-private def selectionArguments(rest: List[Argument]): List[Argument] =
-  val valueFlags: List[Flag] =
-    List(ui.Classpath.flag, ui.Suite, ui.Kind.flag, ui.Tag, ui.Axis, ui.Exclude, ui.FailFast.flag,
-         ui.MaxLoad.flag, ui.DurationScale.flag, ui.Target.flag, ui.Machine.flag,
-         ui.ListenPort.flag, ui.McpPort.flag, ui.Retention.flag, ui.Timeout.flag,
-         ui.Coverage, ui.CoverageOptions.flag, ui.Program.flag, ui.Platform.flag)
-
-  def recur(args: List[Argument], terms: List[Argument]): List[Argument] = args match
-    case head :: tail =>
-      if head().starts(t"-") then
-        // A value-taking flag consumes the argument after it (unless written `--flag=value`,
-        // which is a single argument); every other flag consumes nothing.
-        val operand =
-          valueFlags.exists(_.matches(head)) && !head().contains(t"=")
-
-        recur(if operand then tail match { case _ :: tail2 => tail2; case _ => tail } else tail,
-              terms)
-      else
-        recur(tail, head :: terms)
-
-    case _ =>
-      terms.reverse
-
-  recur(rest, List())
-
+// The raw Probably selection terms: every argument after the subcommand that is neither an
+// option nor the value of one which takes a value, as Pyrocosm's `operands` tells them apart.
+// This does NOT interpret the terms — they are forwarded verbatim to each suite — it only
+// separates them from fume's own flags.
 private def selectionTerms(rest: List[Argument]): List[Text] =
-  selectionArguments(rest).map: (argument: Argument) => argument()
+  rest.operands(valued).map: (argument: Argument) => argument()
 
 // The suites the selection admits: those on the classpath the terms reach (every suite, for
 // no terms), narrowed to `--suite` when given. Empty means nothing to run.
@@ -1877,13 +1942,13 @@ private def selectSuites(classpath: LocalClasspath, suite: Optional[Text], terms
   suite.lay(all): chosen => all.filter(_ == chosen)
 
 // Runs one suite in a fresh JVM — `java -cp <classpath> <suite> <terms…>` — forwarding its
-// output and yielding its exit status. The `java` executable is the daemon's own
-// (`java.home`), so no PATH lookup is involved. The JVM is killed if `abort` turns true
-// before it exits — on Ctrl+C, or when the run's `--timeout` passes.
+// output and saying whether it passed, which is an exit status of 0. The `java` executable is
+// the daemon's own (`java.home`), so no PATH lookup is involved. The JVM is killed if `abort`
+// turns true before it exits — on Ctrl+C, or when the run's `--timeout` passes.
 private def forkSuite
   ( classpath: LocalClasspath, suite: Text, args: List[Text], abort: () => Boolean, run: Text )
   ( using Stdio, WorkingDirectory, Monitor, Environment )
-:   Exit =
+:   Boolean =
 
   val java: Text =
     safely(System.properties.java.home[Text]()).lay(t"java"): home => t"$home/bin/java"
@@ -1906,11 +1971,11 @@ private def forkSuite
         finally Server.unfork(run)
 
       Out.print(output)
-      job.exitStatus()
+      job.exitStatus() == Exit.Ok
 
   . or:
       Render.announce(t"could not invoke $suite", FumeBolts(FumeBolts.uninvocable))
-      Exit.Fail(2)
+      false
 
 // Runs one suite the LEGACY way: in-process through `Suite#invoke` (the suite renders its
 // own report), falling back to a forked JVM when even that is unavailable. This remains the
@@ -1924,7 +1989,7 @@ private def invokeSuite
     abort:     () => Boolean = () => false,
     run:       Text          = t"" )
   ( using Stdio, WorkingDirectory, Monitor, Environment )
-:   Exit =
+:   Boolean =
 
   if fork then forkSuite(classpath, suite, args, abort, run)
   else
@@ -1938,9 +2003,9 @@ private def invokeSuite
 // capture sets do not reconcile.
 private def terminalWidth()(using Environment): Int = Fume.columns
 
-private def usage()(using invocation: Invocation): Tool.UsageError.type =
-  given Stdio = invocation.stdio
-  Fume.usage(List(ui.Run, ui.List, ui.Watch, ui.Listen, ui.Mcp))
+// A first word which is no subcommand: the usage every tool prints, on standard error.
+private def usage()(using Cli, Resident): Execution =
+  ambient(Fume.usage(List(ui.Run, ui.List, ui.Watch, ui.Listen, ui.Mcp)))
 
 // The controller's view of a remote run as its frames arrive: which suite is open, what the
 // model held before it, and the tallies. One object, so the consuming task captures a single

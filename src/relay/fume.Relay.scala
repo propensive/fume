@@ -50,8 +50,8 @@ object Relay:
   val failed: Text = t"failed"
   val legacy: Text = t"legacy"
 
-  // The port a fume worker listens on by default; the dashboard is 8090.
-  val port: Int = 8091
+  // The port a fume worker listens on by default, from Pyrocosm's table of every tool's.
+  val port: Int = pyrocosm.Ports.fumeListener
 
 // Fume's own messages over a Pyrocosm `Channel`: what a controller (the fume the user invoked)
 // and a worker (the fume daemon on another machine) say to each other once Pyrocosm's handshake

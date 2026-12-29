@@ -355,26 +355,27 @@ object Tests extends Suite(m"Fume tests"):
 
     . assert(_ == Invoker.Human)
 
-    // The build puts `res/` on the client's classpath, so each agent's icon is a resource.
-    test(m"Claude's icon is served from the classpath"):
-      Assets.asset(Assets.location(t"claude")).let(_.starts(t"<svg"))
+    // The build puts `res/` on the client's classpath, so each agent's icon is a resource,
+    // and is given to a page as the SVG which draws it.
+    test(m"Claude's icon is drawn from the classpath"):
+      Invoker.Claude.drawing.let(_.starts(t"<svg"))
 
     . assert(_ == true)
 
-    test(m"the MCP logo is served from the classpath, for runs launched through the server"):
-      (Assets.asset(Assets.location(t"mcp")).let(_.starts(t"<svg")), Invoker.of(t"mcp").icon)
+    test(m"the MCP logo is drawn from the classpath, for runs launched through the server"):
+      (Invoker.of(t"mcp").drawing.let(_.starts(t"<svg")), Invoker.of(t"mcp").icon)
 
     . assert(_ == (true, t"mcp"))
 
-    test(m"Codex's icon is served from the classpath"):
-      Assets.asset(Assets.location(t"codex")).let(_.starts(t"<svg"))
+    test(m"Codex's icon is drawn from the classpath"):
+      Invoker.Codex.drawing.let(_.starts(t"<svg"))
 
     . assert(_ == true)
 
-    test(m"no other resource is served as an asset"):
-      Assets.asset(t"/META-INF/pyrocosm/fume/version")
+    test(m"a human and another fume have no icon to draw"):
+      (Invoker.Human.drawing, Invoker.Remote.drawing)
 
-    . assert(_ == Unset)
+    . assert(_ == (Unset, Unset))
 
     // The load gate's scale is fixed explicitly in these tests rather than derived from the
     // target: `Load.Scale.apply` sizes the top of the scale from the core count, which
@@ -501,10 +502,11 @@ object Tests extends Suite(m"Fume tests"):
     val lowered: List[Text] =
       List(t"kind:bench", t"tag:slow", t"N=4", t"not:tag:flaky", t"parseJson", t"jacinta/**")
 
-    test(m"raw words lower the same way, skipping fume's other operands"):
-      Selection.words:
-        List(t"--bench", t"-t", t"slow", t"--axis=N=4", t"-x", t"tag:flaky", t"-c", t"out.jar",
-             t"--suite", t"x.Tests", t"parseJson", t"--fail-fast", t"--target=90", t"jacinta/**")
+    test(m"raw words lower the same way, with the terms they are given"):
+      Selection.words
+        ( List(t"--bench", t"-t", t"slow", t"--axis=N=4", t"-x", t"tag:flaky", t"-c", t"out.jar",
+               t"--suite", t"x.Tests", t"parseJson", t"--fail-fast", t"--target=90", t"jacinta/**"),
+          List(t"parseJson", t"jacinta/**") )
 
     . assert(_ == lowered)
 
@@ -2172,6 +2174,18 @@ object Tests extends Suite(m"Fume tests"):
 
       . assert(_ == t"just now · 1,214 passed ·  Claude")
 
+      // The icon is in the page itself: an `<img>` would be asked of the dashboard, at a path
+      // it does not answer.
+      test(m"an agent's icon is drawn inline in a run's note, for each agent which has one"):
+        List(RunRecord.claude, RunRecord.codex, RunRecord.mcp).map: invoker =>
+          val note: List[Inline] =
+            fume.Dashboard.note(record(t"a", Nil, t"passed").copy(invoker = invoker), t"now", t"h")
+
+          val page: Text = pyrocosm.HtmlRenderer().block(Block.Paragraph(note)).show
+          page.contains(t"""<span class="pyro-glyph"><svg""") && !page.contains(t"<img")
+
+      . assert(_ == List(true, true, true))
+
       test(m"a run's note counts its failures, and says nothing of a human or of this machine"):
         val totals = RunRecord.Totals(210, 3, 0, 1)
         noted(record(t"a", Nil, t"failed").copy(totals = totals, invoker = RunRecord.human))
@@ -2531,6 +2545,12 @@ object Tests extends Suite(m"Fume tests"):
 
       . assert(_ == (true, true))
 
+    suite(m"Exit statuses"):
+      test(m"every status of Fume's own is in 32–99, and no two are the same"):
+        pyrocosm.Harness.statuses(List(NoSuites, RunTimedOut, NoCoverage))
+
+      . assert(_ == Nil)
+
     suite(m"Bolt codes"):
       import errorDiagnostics.emptyDiagnostics
 
@@ -2554,7 +2574,7 @@ object Tests extends Suite(m"Fume tests"):
         given Environment = name => if name == t"CLAUDECODE" then t"1" else Unset
         val buffer: java.io.ByteArrayOutputStream = java.io.ByteArrayOutputStream()
         val stream: java.io.PrintStream = java.io.PrintStream(buffer, true, "UTF-8")
-        given Stdio = Stdio(stream, null, null, termcapDefinitions.basicTermcap)
+        given Stdio = Stdio(null, stream, null, termcapDefinitions.basicTermcap)
         val message: Text = t"no test suites were found on the classpath"
         Render.announce(message, FumeBolts(FumeBolts.noSuites))
         buffer.toString("UTF-8").nn.tt.trim
@@ -2565,8 +2585,19 @@ object Tests extends Suite(m"Fume tests"):
         given Environment = name => if name == t"CLAUDECODE" then t"1" else Unset
         val buffer: java.io.ByteArrayOutputStream = java.io.ByteArrayOutputStream()
         val stream: java.io.PrintStream = java.io.PrintStream(buffer, true, "UTF-8")
-        given Stdio = Stdio(stream, null, null, termcapDefinitions.basicTermcap)
+        given Stdio = Stdio(null, stream, null, termcapDefinitions.basicTermcap)
         Render.announce(t"running a.Suite")
         buffer.toString("UTF-8").nn.tt.trim
 
       . assert(_ == t"running a.Suite")
+
+      test(m"what a command was asked for is concluded on standard output"):
+        given Environment = name => if name == t"CLAUDECODE" then t"1" else Unset
+        val buffer: java.io.ByteArrayOutputStream = java.io.ByteArrayOutputStream()
+        val stream: java.io.PrintStream = java.io.PrintStream(buffer, true, "UTF-8")
+        given Stdio = Stdio(stream, null, null, termcapDefinitions.basicTermcap)
+        Render.conclude(t"2 of 2 suites passed")
+        Render.announce(t"running a.Suite")
+        buffer.toString("UTF-8").nn.tt.trim
+
+      . assert(_ == t"2 of 2 suites passed")

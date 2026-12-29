@@ -142,9 +142,7 @@ object Answering extends McpServer.Answers:
 
   def cancel(run: Text): Boolean = Headless.cancel(lookup(run).id)
 
-  // The dashboard's fallback: its assets, then `/mcp`. A method, as `Assets.serve` is, so it
-  // holds no capability.
+  // The dashboard's fallback, for a request the front-end does not answer itself: `/mcp`. A
+  // method, and not a function value, so that it holds no capability.
   def fallback(request: Http.Request): Optional[Http.Response] =
-    Assets.serve(request) match
-      case response: Http.Response => response
-      case _                       => McpServer.service.answer(request)
+    McpServer.service.answer(request)

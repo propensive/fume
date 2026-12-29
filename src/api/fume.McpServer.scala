@@ -200,10 +200,10 @@ object McpServer extends Mcp.Server():
     . or(t"The documentation was not bundled with this build of fume.")
 
   // The `mcp` service, which the daemon runs for as long as it lives: Pyrocosm's own, serving
-  // this server at `/mcp` on its port (8092 unless `mcp-port` says another), where the hub
-  // finds it by its advert and answers for it beside every other tool's. The dashboard chains
-  // the service's `answer` after its own assets.
-  val service: McpService = unsafely(McpService(McpServer, 8092))
+  // this server at `/mcp` on its port (`Ports.fumeMcp`, 8092, unless `mcp-port` says another),
+  // where the hub finds it by its advert and answers for it beside every other tool's. The
+  // dashboard chains the service's `answer` after its own assets.
+  val service: McpService = unsafely(McpService(McpServer, pyrocosm.Ports.fumeMcp))
 
   // The port the `mcp` service is serving on, for `processes`.
   def serving: Optional[Int] = service.bound

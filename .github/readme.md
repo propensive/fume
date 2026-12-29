@@ -15,6 +15,7 @@ so the subcommands and configuration files every Pyrocosm tool shares are fume's
 
 ```sh
 fume run -c out.jar                     # run everything on the classpath
+fume -c out.jar                         # the same: running is what a bare `fume` does
 fume run -c out.jar --bench             # only benchmarks
 fume run -c out.jar json/* 'N<=64'      # a path glob and an axis constraint
 fume list -c out.jar                    # enumerate tests without running them
@@ -33,6 +34,36 @@ fume about                              # fume's version, and the daemon serving
 fume --version                          # the version alone
 fume quit                               # stop the daemon, and any dashboard it serves
 ```
+
+Running is what `fume` does when it is given no subcommand, so a bare `fume` runs the
+classpath its configuration names, and a command line which begins with an option is `run`'s:
+`fume -c out.jar --bench` is `fume run -c out.jar --bench`. An option a subcommand does not take
+is refused, with status 2, rather than ignored, and so is a first word which is no subcommand;
+`fume help`, `fume --help` and `fume <subcommand> --help` say what there is.
+
+What was asked for is printed on standard output: the report of a run and its count of suites
+which passed, the lines of `fume list`, a record of coverage. What fume says about the run is
+printed on standard error: its progress, a failure after its code (`↯/f.31.3 no test suites
+were found on the classpath`), and a command line it did not understand. So `fume run >
+report.txt` keeps the report and still shows the progress.
+
+Fume ends with status 0 when every suite passed, and otherwise with one of these:
+
+| Status | Meaning |
+|---|---|
+| 1 | one or more tests failed |
+| 2 | the command line was not understood |
+| 3 | no `--classpath` was specified, or an entry was unreadable |
+| 11 | the machine named by `--machine` is neither on the swarm nor declared |
+| 12 | `fume listen` could not create this machine's identity |
+| 15 | the subcommand is not implemented yet (`watch`) |
+| 18 | the command failed unexpectedly |
+| 32 | no test suites were found on the classpath |
+| 33 | the run did not finish within its `--timeout` |
+| 34 | the code named by `--coverage` could not be covered |
+
+Statuses 1 to 31 are the same in every Pyrocosm tool; 32 and above are fume's own. A run
+stopped with Ctrl+C prints its partial report, and ends with 1 if a test had failed by then.
 
 The non-flag arguments to `run`, `list` and `watch` are selection terms — 6-hex-digit
 test ids, monikers, name/path globs, and axis constraints (`parser=jacinta,merino`, `N=4..64`,
@@ -204,7 +235,7 @@ invocation, so edits take effect immediately.
 
 The schema is exactly fume's set of `Setting`s: each setting's camelCase name is a kebab-case
 TEL keyword. A keyword's atom is the setting's value; a bare keyword means `true`; a repeated
-keyword joins its atoms with `:` (used for multi-entry classpaths). For example:
+keyword is a list, one entry to a line (used for multi-entry classpaths). For example:
 
 ```
 tel 1.0
@@ -214,11 +245,18 @@ classpath out/util.jar
 fail-fast
 ```
 
+A relative `classpath` entry means a different place by where it is written. In a configuration
+file it is resolved against the project's root, the directory which holds `.pyrocosm`, so the
+file above names the same two jars wherever in the project fume is run. On the command line, in
+`FUME_CLASSPATH` or in the `fume.classpath` property, it is resolved against the directory the
+command is run in, as a shell would resolve it. One source gives the whole classpath: `-c`
+replaces what a file configures, and the project's file what the user's does.
+
 A run can be given a deadline with `timeout` (or `--timeout`), in the same forms as `--target`:
 seconds when bare (`90`), or suffixed (`45s`, `15m`, `2h`). It bounds the whole run, from its
 start to its report. When it passes, the run stops as Ctrl+C would stop it: the suite in progress
 is cancelled (a `--fork`ed suite's JVM is killed), the partial report renders, and the run is
-recorded as `timed-out` and exits with status 5. A suite on a classpath too old to stream events
+recorded as `timed-out` and exits with status 33. A suite on a classpath too old to stream events
 runs through `Suite#invoke`, which cannot be interrupted safely, so the deadline takes effect when
 it returns.
 
@@ -388,8 +426,10 @@ pins that fingerprint and presents the token — the SSH known-hosts model, expr
 the worker, `listen` in a config file starts the listener with the daemon, `listen-port` sets
 its port (8091 by default), and `listen-token` names the token it expects (a file, or the token
 itself); without one, the machine's own token at `~/.config/pyrocosm/token` is generated and
-used. `capability` words are reported to controllers. A worker runs one selection at a time and
-refuses a second controller as busy; Ctrl+C at the controller aborts the run on the worker, as
+used. `capability` words are reported to controllers. Each of the three is an option too:
+`fume listen --listen-port 9000 --listen-token ~/secret --capability linux:quiet`. A port which
+is not a whole number from 0 to 65535 is refused, and the listener is not started on another.
+A worker runs one selection at a time and refuses a second controller as busy; Ctrl+C at the controller aborts the run on the worker, as
 does a lost connection.
 
 The two fumes need not be the same version: the worker never decodes a suite's events, so only
@@ -409,7 +449,7 @@ boundary with JDK types alone. `--fork` runs each suite in a JVM of its own inst
 Probably's `probably.Standalone` entry point, and its events reach the same board and report;
 a suite built against a Probably too old for the event stream falls back to a forked JVM
 automatically. `watch` is
-not yet implemented and exits with status 10. Reporting is currently whatever each suite prints
+not yet implemented and exits with status 15. Reporting is currently whatever each suite prints
 (a pass/fail count per suite) plus a one-line suite-count summary; richer aggregated output is
 planned.
 

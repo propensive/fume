@@ -40,7 +40,6 @@ import codepages.utf8Codepage
 import filesystemBackends.javaBaseFilesystem
 import logging.silentLogging
 import providers.javaBaseProvider
-import systems.javaBaseSystem
 import textSanitizers.skipSanitizer
 
 // What the last run of a classpath taught about each of its suites — how many tests it ran and
@@ -61,10 +60,9 @@ object Forecasts:
     def size: Int = entries.size
     def known(suite: Text): Boolean = entries.defines(suite)
 
-  // The forecasts' directory, under the XDG state home; `Unset` if the environment names no
-  // home to put it under.
-  def directory(using Environment): Optional[Path on Linux] =
-    safely(Xdg.stateHome[Path on Linux] / "fume" / "forecasts")
+  // The forecasts' directory, under Fume's state directory, which is Pyrocosm's to place;
+  // `Unset` if the environment names no home to put it under.
+  def directory(using Environment): Optional[Path on Linux] = Fume.statePath(t"forecasts")
 
   private def digest(classpath: Text): Text = classpath.digest[Sha2[256]].serialize[Hex]
 
