@@ -64,6 +64,8 @@ object Headless:
           ( () => aborted() = true )
 
       // On a thread of its own, supervised there: the request that launched it has returned.
+      // The thread is the JVM's own, as nothing in Soundness starts work which outlives the
+      // monitor it was asked for under, and the only monitor here is the request's.
       val runnable: Runnable = new Runnable:
         def run(): Unit = safely(supervise(execute(id, classpath, suites, terms, aborted))).unit
 
