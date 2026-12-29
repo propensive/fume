@@ -11,18 +11,20 @@ record and event stream fume's own terminal report and dashboard are.
 The server speaks MCP's streamable HTTP transport, at the path `/mcp`:
 
  - the daemon serves it from the moment it starts, for as long as it lives, so an agent always
-   finds it: at `http://localhost:8092/mcp`, where `mcp-port` in `.pyrocosm/fume/config.tel` or
-   `~/.config/fume/config.tel` changes the port. `fume mcp` says where it is being served;
- - the machine's Pyrocosm hub finds that server and serves it at its own
-   `http://localhost:8090/mcp`, with every other Pyrocosm tool's at once: fume's tools are
-   there as `fume_runs`, `fume_failures` and the rest, whether or not a dashboard is served;
+   finds it: the machine's Pyrocosm hub answers for it at its own `http://localhost:8090/mcp`,
+   with every other Pyrocosm tool's at once, so fume's tools are there as `fume_runs`,
+   `fume_failures` and the rest, whether or not a dashboard is served. `fume mcp` says where
+   it is being served;
+ - `mcp-port` in `.pyrocosm/fume/config.tel` or `~/.config/fume/config.tel`, or `--mcp-port`,
+   gives it a port of its own as well, where it serves fume's tools alone, under their own
+   names: `mcp-port 8092` serves it at `http://localhost:8092/mcp`;
  - the dashboard (`fume serve`, or `serve` in a configuration file) mounts it at `/mcp` too, so
    it is also `http://localhost:8090/fume/mcp` through the hub.
 
 Claude Code connects with:
 
 ```sh
-claude mcp add --transport http fume http://localhost:8092/mcp
+claude mcp add --transport http fume http://localhost:8090/mcp
 ```
 
 Any client speaking streamable HTTP connects the same way. `fume quit` stops the server with the

@@ -189,17 +189,17 @@ object McpServer extends pyrocosm.McpServer(t"fume"):
   @about("The newest run in detail, as `run` answers for `last`")
   def latest: Text = answering.latest.let(_.in[Json].show).or(t"{}")
 
-  // The port the daemon serves this server on, from its start: 8092, unless `mcp-port` (or
-  // `--mcp-port`) says another. Declared here, beside the service which reads it, and named
-  // among Fume's settings as `ui.McpPort`.
+  // The port the daemon serves this server on, from its start: none of its own (0) where
+  // neither `mcp-port` nor `--mcp-port` says one, since the machine's hub answers for the
+  // server at its own `/mcp`, and the port either names otherwise. Declared here, beside the
+  // service which reads it, and named among Fume's settings as `ui.McpPort`.
   val listening: Tool.PortSetting =
-    Tool.port
-      ( t"mcpPort", pyrocosm.Ports.fumeMcp, t"the port on which the daemon serves the MCP server" )
+    Tool.port(t"mcpPort", 0, t"the port on which the daemon serves the MCP server")
 
-  // The `mcp` service, which the daemon runs for as long as it lives: Pyrocosm's own, serving
-  // this server at `/mcp` on its port, where the hub finds it by its advert and answers for it
-  // beside every other tool's. The port is a setting the service declares, so that its flag is
-  // read where the daemon starts as its keyword in a configuration is. The dashboard chains
-  // the service's `answer` after its own assets.
+  // The `mcp` service, which the daemon runs for as long as it lives: Pyrocosm's own, which
+  // the machine's hub answers for at its `/mcp`, beside every other tool's, and which serves
+  // this server at `/mcp` on a port of its own only where one is set. The port is a setting
+  // the service declares, so that its flag is read where the daemon starts as its keyword in
+  // a configuration is. The dashboard chains the service's `answer` after its own assets.
   val service: McpService =
     unsafely(McpService(McpServer, listening.default, declared = List(listening.setting)))

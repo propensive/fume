@@ -257,8 +257,8 @@ object ui:
       ( t"listenToken",
         t"the token `fume listen` expects of a controller: a file holding it, or the token" )
 
-  // The MCP server: `mcp-port` is the port the daemon serves it on, from its start. `retention`
-  // is how many runs the runs directory keeps.
+  // The MCP server: `mcp-port` is the port the daemon serves it on, from its start, where it
+  // is to have one of its own. `retention` is how many runs the runs directory keeps.
   val McpPort: Tool.PortSetting = fume.McpServer.listening
 
   val Retention =
