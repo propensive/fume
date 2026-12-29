@@ -256,29 +256,22 @@ object Dashboard:
   // Served until `stop`, as every tool's web front-end is (`WebService`): the dashboard is
   // rebuilt a few times a second by the ticker, for as long as the front-end runs, exactly as
   // the interactive `fume serve` loop rebuilds it. The MCP server answers `/mcp` on the
-  // dashboard's port too, so one address serves both.
+  // dashboard's port too, so one address serves both. A run asks whether a dashboard is being
+  // served before it builds a board for one, and the daemon's services are told of it for as
+  // long as it is, which is what the service's start and stop are heard for.
+  //
+  // Each tab's dashboard is built for whoever opened it, and says Fume's own words in the
+  // first of their languages it has.
   val web: Tool.Web =
-    // Each tab's dashboard is built for whoever opened it, and says Fume's own words in the
-    // first of their languages it has.
-    val service: Tool.Web = WebService.attending(fallback = Answering.fallback):
+    WebService.attending
+      ( fallback = Answering.fallback,
+        started  = (port: Int) => { Server.serving = true; Server.announce(t"dashboard", port) },
+        stopped  = () => { Server.serving = false; Server.withdraw(t"dashboard") } ):
       (audience: Audience) =>
         val dashboard =
           Dashboard(Phrases.locale(pyrocosm.Tongue.choose(audience.languages, Phrases.spoken)))
 
         WebService.Session(dashboard.interface, dashboard.handle, () => dashboard.refresh())
-
-    new Tool.Web:
-      def port: Int = 0
-
-      def serve(port: Int)(using Monitor, Probate): Unit =
-        Server.serving = true
-        Server.announce(t"dashboard", port)
-
-        try service.serve(port) finally
-          Server.serving = false
-          Server.withdraw(t"dashboard")
-
-      def stop(): Unit = service.stop()
 
 // The dashboard: the journal's runs to choose from, and the chosen run's report, live while it
 // runs. Rebuilt from the journal and the registry a few times a second; each cell is assigned
