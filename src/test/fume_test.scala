@@ -2687,7 +2687,10 @@ object Tests extends Suite(m"Fume tests"):
         dynamically[Json]:
           val schema: Json = Api.schema(t"0.8.0").in[Json]
           val names: Set[Text] = schema.properties.as[Map[Text, Json]].keys.to[Set]
-          List(t"Job", t"PyrocosmDaemon", t"PyrocosmService", t"Daemon", t"Service").all(names.has(_))
+          val wanted: List[Text] =
+            List(t"Job", t"PyrocosmDaemon", t"PyrocosmService", t"Daemon", t"Service")
+
+          wanted.all(names.has(_))
 
       . assert(_ == true)
 

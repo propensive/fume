@@ -239,7 +239,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
               "type": "array"
             },
             "invoker": {
-              "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`",
+              "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote`, `mcp`",
               "optional": false,
               "type": "string"
             },
@@ -934,7 +934,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
               "type": "array"
             },
             "invoker": {
-              "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`",
+              "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote`, `mcp`",
               "optional": false,
               "type": "string"
             },
@@ -1329,7 +1329,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
                     "type": "array"
                   },
                   "invoker": {
-                    "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`",
+                    "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote`, `mcp`",
                     "optional": false,
                     "type": "string"
                   },
@@ -2034,7 +2034,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
           "type": "array"
         },
         "invoker": {
-          "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`",
+          "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote`, `mcp`",
           "optional": false,
           "type": "string"
         },

@@ -101,7 +101,7 @@ object Api:
       id: Text,
       @memo(t"the working directory `fume` was invoked from")
       workspace: Text,
-      @memo(t"who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`")
+      @memo(t"who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote`, `mcp`")
       invoker: Text,
       @memo(t"the machine the suites ran on")
       machine: Text,

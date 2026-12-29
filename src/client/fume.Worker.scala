@@ -157,8 +157,8 @@ object Worker:
     // machine, where nothing shows it, and may be called off here as its controller may.
     val journalId: Text =
       Journal.start
-        ( t"", session.peer.identity.hostname, RunRecord.remote, jars.map(_.path), arguments, suites,
-          session.peer.identity.hostname )
+        ( t"", session.peer.identity.hostname, RunRecord.remote, jars.map(_.path), arguments,
+          suites, session.peer.identity.hostname )
         ( () => aborted() = true )
 
     val numbers: Map[Text, Int] =
