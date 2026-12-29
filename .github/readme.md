@@ -218,7 +218,7 @@ A run can be given a deadline with `timeout` (or `--timeout`), in the same forms
 seconds when bare (`90`), or suffixed (`45s`, `15m`, `2h`). It bounds the whole run, from its
 start to its report. When it passes, the run stops as Ctrl+C would stop it: the suite in progress
 is cancelled (a `--fork`ed suite's JVM is killed), the partial report renders, and the run is
-recorded as `timed-out` and exits with status 5. A suite on a classpath too old to stream events
+recorded as `timed-out` and exits with status 33. A suite on a classpath too old to stream events
 runs through `Suite#invoke`, which cannot be interrupted safely, so the deadline takes effect when
 it returns.
 
@@ -409,7 +409,7 @@ boundary with JDK types alone. `--fork` runs each suite in a JVM of its own inst
 Probably's `probably.Standalone` entry point, and its events reach the same board and report;
 a suite built against a Probably too old for the event stream falls back to a forked JVM
 automatically. `watch` is
-not yet implemented and exits with status 10. Reporting is currently whatever each suite prints
+not yet implemented and exits with status 15. Reporting is currently whatever each suite prints
 (a pass/fail count per suite) plus a one-line suite-count summary; richer aggregated output is
 planned.
 

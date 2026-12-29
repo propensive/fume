@@ -134,9 +134,9 @@ object Suites:
   //
   // The lookup is `Suite`'s single-`Text` entry point, whose arguments are newline-separated in
   // one value (a selection term can never contain a newline): `Text` erases to `String`, so the
-  // method is `invoke(String): int`. A result that is not an exit code is treated, like a
-  // missing method, as a suite to fork.
-  def invoke(classpath: LocalClasspath, suite: Text, args: List[Text]): Optional[Exit] =
+  // method is `invoke(String): int`: the suite's exit code, of which 0 is a suite which passed.
+  // A result that is not an exit code is treated, like a missing method, as a suite to fork.
+  def invoke(classpath: LocalClasspath, suite: Text, args: List[Text]): Optional[Boolean] =
     val loader: Classloader = classpath.classloader(Classloader.Delegation.Preferential)
     val arguments: Text = args.join(t"\n")
 
@@ -150,8 +150,7 @@ object Suites:
         val method = moduleClass.getMethod("invoke", classOf[String]).nn
 
         loader.use(method.invoke(instance, arguments.s): Any) match
-          case 0         => Exit.Ok
-          case code: Int => Exit.Fail(code)
+          case code: Int => code == 0
           case _         => Unset
 
   // One test of a suite's SCHEDULE as tab-completion and `fume list --axes` see it: its wire
@@ -194,7 +193,7 @@ object Suites:
   // path segment taken as the moniker when it is a plain identifier (a name with spaces
   // cannot complete unquoted); no tags, no axes. The suite's output is captured, not printed.
   def listing(classpath: LocalClasspath, suite: Text, args: List[Text]): List[Scheduled] =
-    val capture: Stdio.Capture[Optional[Exit]] =
+    val capture: Stdio.Capture[Optional[Boolean]] =
       Stdio.capture(safely(invoke(classpath, suite, t"--list" :: args)))
 
     capture.out.cut(t"\n").bind[List[Scheduled], Scheduled, List[Scheduled]]:

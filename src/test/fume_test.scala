@@ -2531,6 +2531,12 @@ object Tests extends Suite(m"Fume tests"):
 
       . assert(_ == (true, true))
 
+    suite(m"Exit statuses"):
+      test(m"every status of Fume's own is in 32–99, and no two are the same"):
+        pyrocosm.Harness.statuses(List(NoSuites, RunTimedOut, NoCoverage))
+
+      . assert(_ == Nil)
+
     suite(m"Bolt codes"):
       import errorDiagnostics.emptyDiagnostics
 

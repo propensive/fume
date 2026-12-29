@@ -65,23 +65,17 @@ val Fume: Tool =
       web   = fume.Dashboard.web,
       services = List(fume.Worker.service, fume.McpServer.service) )
 
-// The exit statuses fume can terminate with, declared as objects (a `Status` must be an
-// `object`, not a `val` — soundness#1811) so that the precise union of an `execute` block's
-// result type documents them: `Status.Admissible` reifies the union, and the manpage's EXIT
-// STATUS section is generated from it. Codes 0, 1 and 2 deliberately mirror `probably.Suite`'s
-// own exit protocol (0 = passed, 1 = test failures, 2 = the suite threw).
-object TestsFailed extends Status(1, t"one or more tests failed")
-object UsageError extends Status(2, t"the command line was not understood")
-object NoClasspath extends Status(3, t"no --classpath was specified, or an entry was unreadable")
-object NoSuites extends Status(4, t"no test suites were found on the classpath")
-object RunTimedOut extends Status(5, t"the run did not finish within its --timeout")
-object NoCoverage extends Status(6, t"the code named by --coverage could not be covered")
-object Unimplemented extends Status(10, t"this subcommand is not yet implemented")
-
-object NoMachine
-extends Status(11, t"the machine named by --machine is neither on the swarm nor declared")
-
-object RemoteFailed extends Status(12, t"the remote machine could not run the selection")
+// The exit statuses which are Fume's own, declared as objects (a `Status` must be an `object`,
+// not a `val` — soundness#1811) so that the precise union of an `execute` block's result type
+// documents them: `Status.Admissible` reifies the union, and the manpage's EXIT STATUS section
+// is generated from it. They are numbered from 32, in the order declared, which is the range a
+// tool has for its own (`Harness.statuses` checks it). What every tool can say has Pyrocosm's
+// status, whichever tool says it: tests which failed end with `Tool.Failed` (1), a command line
+// not understood with `Tool.UsageError` (2), and no classpath to find suites on with
+// `Tool.Missing` (3).
+object NoSuites extends Status(32, t"no test suites were found on the classpath")
+object RunTimedOut extends Status(33, t"the run did not finish within its --timeout")
+object NoCoverage extends Status(34, t"the code named by --coverage could not be covered")
 
 // Fume's user interface, in one namespace: its subcommands, flags and settings. The object
 // exists so each can carry its NATURAL name — `ui.Test`, `ui.Suite`, `ui.Classpath`,
@@ -874,7 +868,7 @@ private def dispatch()
                   val suiteStarted: Instant over Unix = now()
 
                   val passed: Boolean =
-                    invokeSuite(running, head, args, fork, () => aborted(), journalId) == Exit.Ok
+                    invokeSuite(running, head, args, fork, () => aborted(), journalId)
 
                   Journal.record(journalId, head, passed, Unset, suiteStarted, Unset, false)
                   progress.end(head)
@@ -1379,13 +1373,13 @@ private def dispatch()
               ( t"the run did not finish within ${Budget.show(deadline.or(0L))}",
                 FumeBolts(FumeBolts.timedOut) )
 
-            if timedOut() then RunTimedOut else if failures == 0 then Exit.Ok: Exit else TestsFailed
+            if timedOut() then RunTimedOut else if failures == 0 then Exit.Ok: Exit else Tool.Failed
 
         case _ =>
           Render.announce
             ( t"at least one --classpath must be specified", FumeBolts(FumeBolts.noClasspath) )
 
-          NoClasspath
+          Tool.Missing
 
   arguments match
     // `fume -<flag>…` — a leading flag that `Fume.standard` did not consume (`--version` is
@@ -1518,18 +1512,18 @@ private def dispatch()
 
                 def recur(remaining: List[Text], failed: Boolean): Boolean = remaining match
                   case head :: tail =>
-                    recur(tail, invokeSuite(classpath, head, args, fork) != Exit.Ok || failed)
+                    recur(tail, !invokeSuite(classpath, head, args, fork) || failed)
 
                   case _ =>
                     failed
 
-                if recur(suites, false) then TestsFailed else (Exit.Ok: Exit)
+                if recur(suites, false) then Tool.Failed else (Exit.Ok: Exit)
 
           case _ =>
             Render.announce
               ( t"at least one --classpath must be specified", FumeBolts(FumeBolts.noClasspath) )
 
-            NoClasspath
+            Tool.Missing
 
     // `fume watch …` — as `run`, but watch the OUTPUT jars named by `--classpath` (something
     // else does the compiling) and rerun the selection whenever one changes.
@@ -1635,7 +1629,7 @@ private def dispatch()
             Render.announce
               ( t"at least one --classpath must be specified", FumeBolts(FumeBolts.noClasspath) )
 
-            NoClasspath
+            Tool.Missing
 
     // A bare `fume` runs: the workspace's `.pyrocosm/fume/config.tel` supplies the
     // classpath, so the zero-argument invocation is the everyday one.
@@ -1877,13 +1871,13 @@ private def selectSuites(classpath: LocalClasspath, suite: Optional[Text], terms
   suite.lay(all): chosen => all.filter(_ == chosen)
 
 // Runs one suite in a fresh JVM — `java -cp <classpath> <suite> <terms…>` — forwarding its
-// output and yielding its exit status. The `java` executable is the daemon's own
-// (`java.home`), so no PATH lookup is involved. The JVM is killed if `abort` turns true
-// before it exits — on Ctrl+C, or when the run's `--timeout` passes.
+// output and saying whether it passed, which is an exit status of 0. The `java` executable is
+// the daemon's own (`java.home`), so no PATH lookup is involved. The JVM is killed if `abort`
+// turns true before it exits — on Ctrl+C, or when the run's `--timeout` passes.
 private def forkSuite
   ( classpath: LocalClasspath, suite: Text, args: List[Text], abort: () => Boolean, run: Text )
   ( using Stdio, WorkingDirectory, Monitor, Environment )
-:   Exit =
+:   Boolean =
 
   val java: Text =
     safely(System.properties.java.home[Text]()).lay(t"java"): home => t"$home/bin/java"
@@ -1906,11 +1900,11 @@ private def forkSuite
         finally Server.unfork(run)
 
       Out.print(output)
-      job.exitStatus()
+      job.exitStatus() == Exit.Ok
 
   . or:
       Render.announce(t"could not invoke $suite", FumeBolts(FumeBolts.uninvocable))
-      Exit.Fail(2)
+      false
 
 // Runs one suite the LEGACY way: in-process through `Suite#invoke` (the suite renders its
 // own report), falling back to a forked JVM when even that is unavailable. This remains the
@@ -1924,7 +1918,7 @@ private def invokeSuite
     abort:     () => Boolean = () => false,
     run:       Text          = t"" )
   ( using Stdio, WorkingDirectory, Monitor, Environment )
-:   Exit =
+:   Boolean =
 
   if fork then forkSuite(classpath, suite, args, abort, run)
   else
