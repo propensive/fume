@@ -48,6 +48,10 @@ import textSanitizers.skipSanitizer
 // told it. Keyed by the classpath STRING, not its jars' fingerprint: a rebuild keeps its
 // forecast. A suite that did not run keeps its last observation, so a run of one suite refines
 // one line. Plain lines (`suite<TAB>tests<TAB>millis`): a cache, never a document.
+//
+// A file is named by the Blake3 digest of its classpath, as every digest of the family's is
+// made (`Digests`). Fume named it by a SHA-256 digest before: a forecast kept under that name
+// is still read, where there is none under the new one, and the next run writes the new.
 object Forecasts:
   case class Observation(tests: Int, time: Duration)
 
@@ -64,11 +68,13 @@ object Forecasts:
   // `Unset` if the environment names no home to put it under.
   def directory(using Environment): Optional[Path on Linux] = Fume.statePath(t"forecasts")
 
-  private def digest(classpath: Text): Text = classpath.digest[Sha2[256]].serialize[Hex]
-
   // The digest is hex, so the name is always admissible.
   private def file(directory: Path on Linux, classpath: Text): Path on Linux =
-    unsafely(directory / t"${digest(classpath)}.tsv")
+    unsafely(directory / t"${pyrocosm.Digests.of(classpath)}.tsv")
+
+  // The file an earlier Fume kept the same forecast in.
+  private[fume] def former(directory: Path on Linux, classpath: Text): Path on Linux =
+    unsafely(directory / t"${classpath.digest[Sha2[256]].serialize[Hex]}.tsv")
 
   // One line of a forecast file as an entry, or nothing for a line that is not one.
   private def entry(line: Text): List[(Text, Observation)] = line.cut(t"\t") match
@@ -87,9 +93,15 @@ object Forecasts:
     if !path.existent() then Map()
     else safely(path.read[Text]).lay(Map())(_.cut(t"\n").bind(entry).to[Map])
 
+  // What is known of `classpath`: its file's entries, or, where it has no file yet, those of
+  // the file an earlier Fume kept.
+  private def known(directory: Path on Linux, classpath: Text): Map[Text, Observation] =
+    val path: Path on Linux = file(directory, classpath)
+    if path.existent() then read(path) else read(former(directory, classpath))
+
   // The forecast for `classpath`, empty when there is none or it cannot be read.
   def load(classpath: Text, directory: Optional[Path on Linux]): Forecast =
-    Forecast(directory.lay(Map()) { directory => read(file(directory, classpath)) })
+    Forecast(directory.lay(Map()) { directory => known(directory, classpath) })
 
   private def millis(time: Duration): Long = (time.value*1000.0).round
 
@@ -117,7 +129,7 @@ object Forecasts:
     directory.let: directory =>
       if suites.exists(_.totals.present) then
         val path = file(directory, classpath)
-        val entries: Map[Text, Observation] = learn(read(path), suites)
+        val entries: Map[Text, Observation] = learn(known(directory, classpath), suites)
         val content: Text = entries.to[List].map(line).join(t"\n") + t"\n"
 
         safely:

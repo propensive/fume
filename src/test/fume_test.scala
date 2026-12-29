@@ -1418,6 +1418,28 @@ object Tests extends Suite(m"Fume tests"):
       val observations: List[RunRecord.Suite] =
         List(observed(t"a.Tests", 120, 4000L), observed(t"b.Tests", 30, 1000L))
 
+      // A forecast file was named by a SHA-256 digest of its classpath before it was named by
+      // a Blake3 one: what an earlier Fume kept is read, and what is learnt is added to it.
+      test(m"a forecast an earlier fume kept under its former name is still read"):
+        val directory = forecastDirectory()
+        Forecasts.former(directory, classpath).write(t"a.Tests\t7\t250\n")
+        val former = Forecasts.load(classpath, directory)
+        Forecasts.save(classpath, List(observed(t"b.Tests", 3, 100L)), directory)
+        val latter = Forecasts.load(classpath, directory)
+        (former(t"a.Tests"), former.size, latter(t"a.Tests"), latter(t"b.Tests"))
+
+      . assert:
+          _ ==
+            ( Forecasts.Observation(7, Duration(250L)), 1,
+              Forecasts.Observation(7, Duration(250L)), Forecasts.Observation(3, Duration(100L)) )
+
+      test(m"a forecast is kept in a file named by the Blake3 digest of its classpath"):
+        val directory = forecastDirectory()
+        Forecasts.save(classpath, observations, directory)
+        unsafely(directory / t"${pyrocosm.Digests.of(classpath)}.tsv").existent()
+
+      . assert(_ == true)
+
       test(m"a saved run is read back, suite by suite"):
         val directory = forecastDirectory()
         Forecasts.save(classpath, observations, directory)
