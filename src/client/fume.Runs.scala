@@ -245,7 +245,7 @@ object Runs:
         data.let: data =>
           val chunks: Chain[Data] = Chain(data)
 
-          EventStream.split(chunks) match
+          pyrocosm.Frames.split(chunks) match
             case first #:: rest =>
               if !Array.same(first, fingerprint) then incompatible += 1
               else

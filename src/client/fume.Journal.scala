@@ -114,7 +114,7 @@ object Journal:
   def start
     ( workspace: Text,
       client:    Text,
-      invoker:   Invoker,
+      invoker:   Text,
       classpath: List[Text],
       selection: List[Text],
       scheduled: List[Text],
@@ -131,7 +131,7 @@ object Journal:
 
       val record: RunRecord =
         RunRecord
-          ( id, Fume.version, workspace, invoker.word, client, machine, started, Unset, Unset,
+          ( id, Fume.version, workspace, invoker, client, machine, started, Unset, Unset,
             classpath, selection, scheduled, Nil, Unset, platform )
 
       active0 = Run(record, Unset) :: active0

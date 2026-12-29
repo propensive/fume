@@ -81,8 +81,8 @@ Every vocabulary is a text whose words are Probably's own:
  - a test's `status` is its collective outcome: one of those, `mixed` when its cells disagree,
    or `bench`, `stress`, `profile` for a measurement;
  - a run's `outcome` is `passed`, `failed`, `aborted` or `timed-out`, and absent while the run is in flight;
- - a run's `invoker` is `human`, `claude`, `codex`, `remote` for a run another machine sent, or
-   `mcp` for a run launched through this server;
+ - a run's `invoker` is `human`, `claude`, `codex`, `github-actions` for a workflow's, `remote`
+   for a run another machine sent, or `mcp` for a run launched through this server;
  - a run's `results` are `available`, `partial` (some suites could not stream their events),
    `incompatible` (the suites were built against a Probably whose event schema differs from
    this fume's) or `none`.
@@ -236,7 +236,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
               "type": "array"
             },
             "invoker": {
-              "description": "who launched the run: `human`, `claude`, `codex`, or `remote` for another fume",
+              "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`",
               "optional": false,
               "type": "string"
             },
@@ -910,7 +910,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
               "type": "array"
             },
             "invoker": {
-              "description": "who launched the run: `human`, `claude`, `codex`, or `remote` for another fume",
+              "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`",
               "optional": false,
               "type": "string"
             },
@@ -1115,7 +1115,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
           "items": {
             "properties": {
               "name": {
-                "description": "`dashboard`, `listener` or `mcp`",
+                "description": "`serve`, which is the dashboard, `listen` or `mcp`",
                 "optional": false,
                 "type": "string"
               },
@@ -1238,7 +1238,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
                     "type": "array"
                   },
                   "invoker": {
-                    "description": "who launched the run: `human`, `claude`, `codex`, or `remote` for another fume",
+                    "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`",
                     "optional": false,
                     "type": "string"
                   },
@@ -1714,7 +1714,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
     "Service": {
       "properties": {
         "name": {
-          "description": "`dashboard`, `listener` or `mcp`",
+          "description": "`serve`, which is the dashboard, `listen` or `mcp`",
           "optional": false,
           "type": "string"
         },
@@ -1943,7 +1943,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
           "type": "array"
         },
         "invoker": {
-          "description": "who launched the run: `human`, `claude`, `codex`, or `remote` for another fume",
+          "description": "who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`",
           "optional": false,
           "type": "string"
         },

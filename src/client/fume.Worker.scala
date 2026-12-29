@@ -45,7 +45,7 @@ import pyrocosm.{Blobs, Channel, Machine, Peer, Tool}
 // the selection it sends exactly as a local `fume run` would, except that every suite's event
 // frames are forwarded to the controller, undecoded, instead of folding into a board here. The
 // controller shows, journals and serves the run; this daemon journals it too, as a run by
-// `Invoker.Remote`, so its own dashboard shows what it ran and for whom.
+// `RunRecord.remote`, so its own dashboard shows what it ran and for whom.
 //
 // One run at a time: a second controller is refused as `busy` in the handshake. A worker only
 // runs suites that can stream events; a classpath whose Probably predates the event protocol
@@ -93,8 +93,7 @@ object Worker:
               ( Worker.run(_) )
 
           listener = made
-          Server.announce(t"listener", port)
-          try made.serve(port) finally Server.withdraw(t"listener")
+          made.serve(port)
 
     def stop(): Unit = listener.let(_.stop())
 
@@ -191,7 +190,7 @@ object Worker:
 
     val journalId: Text =
       Journal.start
-        ( t"", session.peer.identity.hostname, Invoker.Remote, jars.map(_.path), arguments, suites,
+        ( t"", session.peer.identity.hostname, RunRecord.remote, jars.map(_.path), arguments, suites,
           session.peer.identity.hostname )
 
     val numbers: Map[Text, Int] =

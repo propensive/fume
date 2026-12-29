@@ -101,7 +101,7 @@ object Api:
       id: Text,
       @memo(t"the working directory `fume` was invoked from")
       workspace: Text,
-      @memo(t"who launched the run: `human`, `claude`, `codex`, or `remote` for another fume")
+      @memo(t"who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`")
       invoker: Text,
       @memo(t"the machine the suites ran on")
       machine: Text,
@@ -351,7 +351,7 @@ object Api:
       tests: Int )
 
   case class Service
-    ( @memo(t"`dashboard`, `listener` or `mcp`") name: Text,
+    ( @memo(t"`serve`, which is the dashboard, `listen` or `mcp`") name: Text,
       @memo(t"the port it serves on") port: Int )
 
   case class ActiveTest

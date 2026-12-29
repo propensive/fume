@@ -258,7 +258,7 @@ object Tests extends Suite(m"Fume tests"):
 
     def start(scheduled: List[Text], selection: List[Text] = Nil): Text =
       Journal.start
-        ( t"/work/project", t"1", Invoker.Human, List(t"out.jar"), selection, scheduled, t"here" )
+        ( t"/work/project", t"1", RunRecord.human, List(t"out.jar"), selection, scheduled, t"here" )
 
     test(m"a started run is entered in the active ledger"):
       val id = start(List(t"a.Tests"), List(t"kind:bench"))
@@ -339,43 +339,61 @@ object Tests extends Suite(m"Fume tests"):
 
     test(m"a run under Codex is detected from CODEX_SANDBOX"):
       given Environment = name => if name == t"CODEX_SANDBOX" then t"1" else Unset
-      Invoker.detect
+      Invokers.detect
 
-    . assert(_ == Invoker.Codex)
+    . assert(_ == RunRecord.codex)
 
     test(m"a run under Claude Code is detected from CLAUDECODE"):
       given Environment = name => if name == t"CLAUDECODE" then t"1" else Unset
-      Invoker.detect
+      Invokers.detect
 
-    . assert(_ == Invoker.Claude)
+    . assert(_ == RunRecord.claude)
 
     test(m"a run is a human's unless a variable is set to 1"):
       given Environment = name => if name == t"CLAUDECODE" then t"0" else Unset
-      Invoker.detect
+      Invokers.detect
 
-    . assert(_ == Invoker.Human)
+    . assert(_ == RunRecord.human)
+
+    // Who ran the command is Pyrocosm's to say, so a workflow's run is recorded as one.
+    test(m"a run in a GitHub Actions workflow is detected from GITHUB_ACTIONS"):
+      given Environment = name => if name == t"GITHUB_ACTIONS" then t"true" else Unset
+      Invokers.detect
+
+    . assert(_ == RunRecord.githubActions)
+
+    test(m"a word no fume wrote for who launched a run is read as a human's"):
+      (Invokers.of(t"robot"), Invokers.of(t"mcp"))
+
+    . assert(_ == (RunRecord.human, RunRecord.mcp))
 
     // The build puts `res/` on the client's classpath, so each agent's icon is a resource,
     // and is given to a page as the SVG which draws it.
     test(m"Claude's icon is drawn from the classpath"):
-      Invoker.Claude.drawing.let(_.starts(t"<svg"))
+      import Invokers.drawing
+      pyrocosm.Invoker.Claude.drawing.let(_.starts(t"<svg"))
 
     . assert(_ == true)
 
     test(m"the MCP logo is drawn from the classpath, for runs launched through the server"):
-      (Invoker.of(t"mcp").drawing.let(_.starts(t"<svg")), Invoker.of(t"mcp").icon)
+      (Invokers.drawing(t"mcp").let(_.starts(t"<svg")), Invokers.icon(t"mcp"))
 
     . assert(_ == (true, t"mcp"))
 
     test(m"Codex's icon is drawn from the classpath"):
-      Invoker.Codex.drawing.let(_.starts(t"<svg"))
+      import Invokers.drawing
+      pyrocosm.Invoker.Codex.drawing.let(_.starts(t"<svg"))
 
     . assert(_ == true)
 
-    test(m"a human and another fume have no icon to draw"):
-      (Invoker.Human.drawing, Invoker.Remote.drawing)
+    test(m"a human, a workflow and another fume have no icon to draw"):
+      import Invokers.drawing
 
-    . assert(_ == (Unset, Unset))
+      ( pyrocosm.Invoker.Human.drawing,
+        pyrocosm.Invoker.GithubActions.drawing,
+        Invokers.drawing(RunRecord.remote) )
+
+    . assert(_ == (Unset, Unset, Unset))
 
     test(m"the load gate's gauge is empty where the wait begins and full at the target"):
       List(Load.nearness(8.0, 8.0, 1.0), Load.nearness(8.0, 1.0, 1.0), Load.nearness(8.0, 0.5, 1.0))
@@ -2452,7 +2470,7 @@ object Tests extends Suite(m"Fume tests"):
 
         Runs.bytes(id, Runs.eventsFile(1)).let: data =>
           val chunks: Chain[Data] = Chain(data)
-          texts(EventStream.split(chunks), Nil)
+          texts(pyrocosm.Frames.split(chunks), Nil)
 
       . assert(_ == List(t"first", t"second frame", t""))
 
@@ -2466,7 +2484,7 @@ object Tests extends Suite(m"Fume tests"):
 
         val raw: scala.Array[Byte] = output.toByteArray.nn
         val chunks: Chain[Data] = Chain(Array.unsafeFrozen[Byte](raw))
-        EventStream.split(chunks).to[List]
+        pyrocosm.Frames.split(chunks).to[List]
 
       def persisted(id: Text, frames: List[Data]): RunRecord =
         val stored: RunRecord = record(id, List(tinySuite), t"passed")

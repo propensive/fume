@@ -72,10 +72,6 @@ object Server:
 
   private val serving0: Atomic[Boolean] = Atomic(false)
 
-  // The services this daemon is serving, by name — `dashboard`, `listener`, `mcp` — and port,
-  // for the MCP server's `processes`.
-  private val services0: Registry.Shared[Text, Int] = Registry.Shared()
-
   // Both registries are amended by the runs' threads and read by the dashboard's, so every
   // access is mutex-guarded, as the journal's are: each is written in place, and the mutex is
   // what makes two of them change together.
@@ -94,11 +90,14 @@ object Server:
   def serving: Boolean = serving0()
   def serving_=(value: Boolean): Unit = serving0() = value
 
-  def announce(service: Text, port: Int): Unit = mutex:
-    services0(_.put(service, port))
+  // The services this daemon is serving, each by its keyword — `serve`, which is the
+  // dashboard, `listen` and `mcp` — and the port it is reached on, for the MCP server's
+  // `processes`: what `Tool` keeps of every service it launches, for those which are Fume's.
+  def services: List[(Text, Int)] =
+    val prefix: Text = t"${Fume.name}/"
 
-  def withdraw(service: Text): Unit = mutex { services0(_.discard(service)) }
-  def services: List[(Text, Int)] = mutex(services0(_.snapshot())).to[List]
+    Tool.services.filter(_(0).starts(prefix)).map: (key: Text, port: Int) =>
+      (key.skip(prefix.length), port)
 
   def attach(run: Text, board: Display): Unit = mutex { boards(_.put(run, board)) }
 
@@ -185,13 +184,13 @@ object Dashboard:
       if failed == 0 then Phrases.passedCount(count(totals.total))()
       else Phrases.failedOf(count(failed), count(totals.total))()
 
-    val invoker: Invoker = Invoker.of(record.invoker)
+    val invoker: Text = Invokers.of(record.invoker)
 
     val launcher: List[List[Inline]] = invoker match
-      case Invoker.Human  => Nil
-      case Invoker.Remote => List(Inline.text(Phrases.forClient(record.client)()))
-      case Invoker.Mcp    => List(agent(invoker, t"MCP"))
-      case _              => List(agent(invoker, invoker.name))
+      case RunRecord.human  => Nil
+      case RunRecord.remote => List(Inline.text(Phrases.forClient(record.client)()))
+      case RunRecord.mcp    => List(agent(invoker, t"MCP"))
+      case _                => List(agent(invoker, Invokers.name(invoker)))
 
     val machine: List[List[Inline]] =
       if record.machine == host || record.machine == t"" then Nil
@@ -241,24 +240,24 @@ object Dashboard:
   // An agent or a protocol in a note: its icon, given as the SVG which draws it, for the
   // page to draw inline, and its name, which is all the icon would say, so it has no
   // description of its own.
-  private def agent(invoker: Invoker, name: Text): List[Inline] =
-    invoker.drawing.lay(Inline.text(name)): svg =>
+  private def agent(invoker: Text, name: Text): List[Inline] =
+    Invokers.drawing(invoker).lay(Inline.text(name)): svg =>
       List(Inline.Icon(svg, t""), Inline.Textual(t" $name"))
 
   // Served until `stop`, as every tool's web front-end is (`WebService`): the dashboard is
   // rebuilt a few times a second by the ticker, for as long as the front-end runs, exactly as
   // the interactive `fume serve` loop rebuilds it. The MCP server answers `/mcp` on the
   // dashboard's port too, so one address serves both. A run asks whether a dashboard is being
-  // served before it builds a board for one, and the daemon's services are told of it for as
-  // long as it is, which is what the service's start and stop are heard for.
+  // served before it builds a board for one, which is what the service's start and stop are
+  // heard for.
   //
   // Each tab's dashboard is built for whoever opened it, and says Fume's own words in the
   // first of their languages it has.
   val web: Tool.Web =
     WebService.attending
       ( fallback = Answering.fallback,
-        started  = (port: Int) => { Server.serving = true; Server.announce(t"dashboard", port) },
-        stopped  = () => { Server.serving = false; Server.withdraw(t"dashboard") } ):
+        started  = (port: Int) => Server.serving = true,
+        stopped  = () => Server.serving = false ):
       (audience: Audience) =>
         val dashboard: Dashboard = Dashboard(audience.locale())
         WebService.Session(dashboard.interface, dashboard.handle, () => dashboard.refresh())

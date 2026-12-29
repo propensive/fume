@@ -71,6 +71,7 @@ object RunRecord:
   val human: Text = t"human"
   val claude: Text = t"claude"
   val codex: Text = t"codex"
+  val githubActions: Text = t"github-actions"
   val remote: Text = t"remote"
   val mcp: Text = t"mcp"
 
@@ -98,8 +99,9 @@ object RunRecord:
 // invocation gave for where the program runs (`native`, `js`, `wasi`, `android`), and its
 // `classpath` is the command which runs the program. A run from a classpath has none.
 //
-// Vocabularies: `invoker` is `human`, `claude`, `codex`, `remote` or `mcp`; `outcome` is `passed`,
-// `failed`, `aborted` or `timed-out`, and absent while the run is in flight.
+// Vocabularies: `invoker` is `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`;
+// `outcome` is `passed`, `failed`, `aborted` or `timed-out`, and absent while the run is in
+// flight.
 case class RunRecord
   ( id:        Text,
     version:   Text,

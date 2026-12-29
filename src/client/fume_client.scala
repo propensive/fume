@@ -832,7 +832,7 @@ private def dispatch()
               Journal.start
                 ( workspace,
                   summon[Resident].pid.value.show,
-                  Invoker.detect,
+                  Invokers.detect,
                   program.lay(classpath().cut(t":"))(_.command),
                   args,
                   suites,

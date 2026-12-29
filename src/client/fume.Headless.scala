@@ -61,7 +61,7 @@ object Headless:
 
       val id: Text =
         Journal.start
-          ( workspace, t"mcp", Invoker.Mcp, classpath.entries.map(entryPath), written, suites,
+          ( workspace, t"mcp", RunRecord.mcp, classpath.entries.map(entryPath), written, suites,
             Machine.Identity.local.hostname )
 
       aborts(id) = aborted

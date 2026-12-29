@@ -57,33 +57,6 @@ object EventStream:
     // caller once the board has left the alternate screen, so the trace is not lost with it.
     case Failed(error: Throwable)
 
-  // Splits a chunk chain into length-prefixed frames, lazily: nothing is pulled from the
-  // (blocking, Relay-backed) chunk chain until the next frame is demanded, and partial bytes
-  // accumulate across chunk boundaries in an immutable array. A trailing partial frame (a
-  // truncated stream) is dropped.
-  private[fume] def split(chunks: Chain[Data]): Chain[Data] =
-    def join(left: Data, right: Data): Data = Frames.join(List(left, right))
-
-    def recur(buffer: Data, rest: Chain[Data]): Chain[Data] = Chain.defer:
-      def byte(index: Int): Int = buffer.readUnchecked(index) & 0xff
-
-      if buffer.length >= 4 then
-        val length = (byte(0) << 24) | (byte(1) << 16) | (byte(2) << 8) | byte(3)
-
-        if buffer.length >= 4 + length then
-          val frame: Data = Frames.slice(buffer, 4, 4 + length)
-          Chain.cons(frame, recur(Frames.slice(buffer, 4 + length, buffer.length), rest))
-        else
-          pull(buffer, rest)
-      else
-        pull(buffer, rest)
-
-    def pull(buffer: Data, rest: Chain[Data]): Chain[Data] = rest match
-      case chunk #:: more => recur(join(buffer, chunk), more)
-      case _              => Chain.empty
-
-    recur(Array.empty[Byte], chunks)
-
   // Runs `suite` (loaded from the isolating classloader over `classpath`) with the event
   // protocol, feeding each decoded event to `handle` as it arrives, and returning the run's
   // exit status. `Unset` when the suite's Probably predates the event stream (no
@@ -162,7 +135,7 @@ object EventStream:
     ( using monitor: Monitor )
   :   Outcome =
 
-    EventStream.split(chunks) match
+    Frames.split(chunks) match
       case first #:: _ if !sink.fingerprint(first) =>
         def hex(data: Data): Text = data.serialize[Hex]
         Outcome.Incompatible(hex(first), hex(probably.Streamer.fingerprint))
