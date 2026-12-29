@@ -1613,26 +1613,44 @@ private def dispatch()
       val surplus: Boolean = !rest.operands(valued).nil
 
       ambient:
-        // The service is started with the daemon, which the first invocation may have only
-        // just done: its port is waited for briefly before it is said not to be served.
-        def port(tries: Int): Optional[Int] = fume.McpServer.service.bound match
+        // On a port of its own the server is at that port; with none (`mcp-port 0`) it is a
+        // mount of the daemon, which the machine's hub answers for at its origin: on the port
+        // the hub says it serves, and on its usual one if it has still not said. The service
+        // is started with the daemon, and the hub linked to, which the first invocation may
+        // have only just done: both are waited for briefly before the address is said, or
+        // the server is said not to be served.
+        def mounted: Boolean = pyrocosm.Presence.shared.mounts().has(pyrocosm.Mount.mcp)
+
+        def origin: Optional[Int] =
+          pyrocosm.Swarm.of(Fume.name).let: swarm =>
+            pyrocosm.Presences.hub(swarm.nodes(), swarm.node)
+
+        def address(tries: Int): Optional[Text] = fume.McpServer.service.bound match
           case port: Int =>
-            port
+            t"http://localhost:$port/mcp"
 
           case _ =>
-            if tries == 0 then Unset else
-              snooze(0.1*Second)
-              port(tries - 1)
+            val hub: Optional[Int] = if mounted then origin else Unset
+
+            hub.let { port => t"http://localhost:$port/mcp" }.or:
+              if tries > 0 then
+                snooze(0.1*Second)
+                address(tries - 1)
+              else if mounted then t"http://localhost:${pyrocosm.Ports.hub}/mcp"
+              else Unset
 
         if !unknown.nil || surplus then Fume.misuse(t"fume mcp", unknown)
         else
           // Where it is served is what was asked, and is said on standard output.
-          port(20) match
-            case port: Int =>
-              Narration.conclude(t"serving MCP at http://localhost:$port/mcp while the daemon runs")
+          address(50) match
+            case address: Text =>
+              Narration.conclude(t"serving MCP at $address while the daemon runs")
 
+              // A server on a port of its own is at the hub's origin as well; one with none
+              // has just been said to be there.
               Narration.conclude:
-                t"the machine's Pyrocosm hub serves it with every tool's, at its own /mcp"
+                if mounted then t"that is the machine's Pyrocosm hub, which serves every tool's"
+                else t"the machine's Pyrocosm hub serves it with every tool's, at its own /mcp"
 
             case _ =>
               Narration.announce(t"the MCP server is not being served: its port could not be taken")

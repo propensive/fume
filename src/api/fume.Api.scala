@@ -350,9 +350,15 @@ object Api:
       @memo(t"the tests the index declares for the suite")
       tests: Int )
 
+  // A service the machine's hub answers for has no port of its own, and its port is 0: the
+  // dashboard is then found at its address, which is what the swarm advertises for it.
   case class Service
-    ( @memo(t"`serve`, which is the dashboard, `listen` or `mcp`") name: Text,
-      @memo(t"the port it serves on") port: Int )
+    ( @memo(t"`serve`, which is the dashboard, `listen` or `mcp`")
+      name: Text,
+      @memo(t"the port it serves on, or 0 where the machine's hub answers for it")
+      port: Int,
+      @memo(t"the dashboard's address, as the swarm advertises it")
+      url: Optional[Text] )
 
   case class ActiveTest
     ( @memo(t"the test or suite in flight") ref: TestRef )

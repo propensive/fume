@@ -1211,9 +1211,14 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
                 "type": "string"
               },
               "port": {
-                "description": "the port it serves on",
+                "description": "the port it serves on, or 0 where the machine's hub answers for it",
                 "optional": false,
                 "type": "integer"
+              },
+              "url": {
+                "description": "the dashboard's address, as the swarm advertises it",
+                "optional": true,
+                "type": "string"
               }
             },
             "optional": false,
@@ -1810,9 +1815,14 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
           "type": "string"
         },
         "port": {
-          "description": "the port it serves on",
+          "description": "the port it serves on, or 0 where the machine's hub answers for it",
           "optional": false,
           "type": "integer"
+        },
+        "url": {
+          "description": "the dashboard's address, as the swarm advertises it",
+          "optional": true,
+          "type": "string"
         }
       },
       "optional": false,
