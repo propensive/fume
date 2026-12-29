@@ -37,9 +37,9 @@ import soundness.*
 import probably.TestEvent
 
 // The renderer-agnostic report document: one structural representation of a suite's results,
-// built by `Documenting` from the accumulated event `Model` and rendered by `Render` (in
-// colour or tersely) — and, later, by an HTML backend. Data is semantic, never preformatted:
-// backends decide colour and glyphs, and `Format` decides digits.
+// built by `Documenting` from the accumulated event `Model` and turned into Pyrocosm's blocks
+// by `Blocks`, for the terminal and the dashboard alike. Data is semantic, never preformatted:
+// the renderers decide colour and glyphs.
 object Doc:
   object Status:
     // The outcome vocabulary of `TestEvent.Outcome`, one word per verdict.
@@ -62,33 +62,18 @@ object Doc:
     case Pass, Fail, Throws, CheckThrows, Mixed, Suite, Bench, Stress, Profile, AspirePass,
       AspireFail
 
-    private val nbsp = ' '
-
-    def symbol: Teletype = this match
-      case Pass        => e"${Bg(Palette.pass)}($Bold(${Fg(Palette.black)}($nbsp✓$nbsp)))"
-      case Fail        => e"${Bg(Palette.fail)}($Bold(${Fg(Palette.black)}($nbsp✗$nbsp)))"
-      case Throws      => e"${Bg(Palette.warning)}($Bold(${Fg(Palette.black)}($nbsp!$nbsp)))"
-      case CheckThrows => e"${Bg(Palette.critical)}($Bold(${Fg(Palette.black)}($nbsp‼$nbsp)))"
-      case Mixed       => e"${Bg(Palette.mixed)}($Bold(${Fg(Palette.black)}($nbsp?$nbsp)))"
-      case Suite       => e"   "
-      case Bench       => e"${Bg(Palette.benchmark)}($Bold(${Fg(Palette.black)}($nbsp*$nbsp)))"
-      case Stress      => e"${Bg(Palette.benchmark)}($Bold(${Fg(Palette.black)}($nbsp≈$nbsp)))"
-      case Profile     => e"${Bg(Palette.benchmark)}($Bold(${Fg(Palette.black)}($nbsp%$nbsp)))"
-      case AspirePass  => e"${Bg(Palette.aspirePass)}($Bold(${Fg(Palette.black)}($nbsp↑$nbsp)))"
-      case AspireFail  => e"${Bg(Palette.aspireFail)}($Bold(${Fg(Palette.black)}($nbsp↓$nbsp)))"
-
-    def describe: Teletype = this match
-      case Pass        => e"Pass"
-      case Fail        => e"Fail"
-      case Throws      => e"Throws exception"
-      case CheckThrows => e"Exception in check"
-      case Mixed       => e"Mixed"
-      case Suite       => e"Suite"
-      case Bench       => e"Benchmark"
-      case Stress      => e"Stress"
-      case Profile     => e"Profile"
-      case AspirePass  => e"Aspire passed"
-      case AspireFail  => e"Aspire failed"
+    def describe: Text = this match
+      case Pass        => t"Pass"
+      case Fail        => t"Fail"
+      case Throws      => t"Throws exception"
+      case CheckThrows => t"Exception in check"
+      case Mixed       => t"Mixed"
+      case Suite       => t"Suite"
+      case Bench       => t"Benchmark"
+      case Stress      => t"Stress"
+      case Profile     => t"Profile"
+      case AspirePass  => t"Aspire passed"
+      case AspireFail  => t"Aspire failed"
 
     def word: Text = this match
       case Pass        => t"pass"
@@ -113,7 +98,7 @@ object Doc:
     case Str(text: Text)
     case Hash(id: Text)
     case Title(name: Text, depth: Int)
-    case Mark(status: Status)                    // a glyph in colour output, a word in terse
+    case Mark(status: Status)                    // a status's mark
     case Num(value: Long)
     case Time(nanos: Long)
     case Memory(bytes: Long)

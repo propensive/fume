@@ -59,8 +59,8 @@ object Charts:
   given palette: ChartPalette = pyrocosm.Charting.palette()
 
   // The time unit a benchmark chart is drawn in, chosen for the chart's largest mean by the
-  // thresholds `Figures.scaled` applies to a figure: µs, then ms past a tenth of a millisecond,
-  // then seconds past a tenth of a second.
+  // thresholds a figure is scaled by: µs, then ms past a tenth of a millisecond, then seconds
+  // past a tenth of a second.
   case class Timebase(label: Text, nanos: Double)
 
   def timebase(maxMeanNanos: Double): Timebase =

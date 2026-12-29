@@ -49,7 +49,7 @@ object Server:
   // that the report can be laid out again; `extra` is what follows the board's own blocks.
   // `version` counts the layouts it has had, which is how a dashboard knows to show it again.
   final class Finished
-    ( val suite: Text, blocks0: List[Block], board: Optional[fume.Board], extra: List[Block] ):
+    ( val suite: Text, blocks0: List[Block], board: Optional[Display], extra: List[Block] ):
 
     @scala.caps.unsafe.untrackedCaptures
     @volatile
@@ -81,7 +81,7 @@ object Server:
   // what makes two of them change together.
   private val mutex: Mutex = Mutex()
 
-  private val boards: Registry.Shared[Text, fume.Board] = Registry.Shared()
+  private val boards: Registry.Shared[Text, Display] = Registry.Shared()
 
   // A run's finished suites, the newest first: `done` gives them in the order they finished.
   private val finished: Registry.Shared[Text, List[Finished]] = Registry.Shared()
@@ -100,12 +100,12 @@ object Server:
   def withdraw(service: Text): Unit = mutex { services0(_.discard(service)) }
   def services: List[(Text, Int)] = mutex(services0(_.snapshot())).to[List]
 
-  def attach(run: Text, board: fume.Board): Unit = mutex { boards(_.put(run, board)) }
+  def attach(run: Text, board: Display): Unit = mutex { boards(_.put(run, board)) }
 
   // A suite of the run has finished: its board's last report is kept for the dashboard, and
   // the board with it if the report has anything to turn.
-  def detach(run: Text, suite: Text, board: fume.Board, extra: List[Block]): Unit =
-    val kept: Optional[fume.Board] = if board.turnable then board else Unset
+  def detach(run: Text, suite: Text, board: Display, extra: List[Block]): Unit =
+    val kept: Optional[Display] = if board.turnable then board else Unset
     finish(run, Finished(suite, board.report(extra), kept, extra))
 
   // A suite finished with nobody serving a dashboard to show its report on.
@@ -126,7 +126,7 @@ object Server:
 
     live || done(run).exists(_.turn(action))
 
-  def board(run: Text): Optional[fume.Board] = mutex(boards(_.probe(run, Unset)))
+  def board(run: Text): Optional[Display] = mutex(boards(_.probe(run, Unset)))
   def done(run: Text): List[Finished] = mutex(finished(_.probe(run, Unset))).or(Nil).reverse
 
   def open(run: Text, model: Model): Unit = mutex { models(_.put(run, model)) }
@@ -371,7 +371,7 @@ final class Dashboard(locale: Locale[Tongue.Chrome] = Tongue.english):
       val finished = Server.done(run)
 
       val live: AnyRef | Null = board.lay(null: AnyRef | Null): board =>
-        board.webResults() match
+        board.webResults match
           case results: AnyRef => results
           case _               => null
 
@@ -393,7 +393,7 @@ final class Dashboard(locale: Locale[Tongue.Chrome] = Tongue.english):
           Block.Heading(2, Inline.text(entry.suite)) :: entry.blocks
 
         val current: List[Block] = board.lay(Nil: List[Block]): board =>
-          Block.Heading(2, Inline.text(board.title)) :: board.webResults().to[List]
+          Block.Heading(2, Inline.text(board.title)) :: board.webResults.to[List]
 
         // A finished run's report opens with its outcome and totals; a run in flight has its
         // card in the masthead instead.

@@ -43,7 +43,11 @@ import probably.TestEvent
 // `standard` is a package-level extension on it.
 import pyrocosm.Tool
 import pyrocosm.decodables.boolean
-import pyrocosm.{Advert, Attend, Blobs, Channel, Classpaths, Machine, Peer, Swarm, Swarming}
+// How blocks are drawn in a terminal, as every Pyrocosm tool draws them: the table style, the
+// text metric and the gauge palette.
+import pyrocosm.standardRendering.given
+import pyrocosm.{Advert, Attend, Blobs, Boards, Channel, Classpaths, Machine, Manner, Peer}
+import pyrocosm.{Swarm, Swarming, TerminalRenderer}
 // The command line as every Pyrocosm tool reads it: the body of a command with its output, the
 // words which are operands, the options a command does not take, and a repeatable flag.
 import pyrocosm.{ambient, operands, strays, Repeated}
@@ -461,11 +465,11 @@ private def dispatch()
           Fume.misuse(t"fume [run] [options] [terms...]", unknown)
 
         case _ if program.absent && where.present && machine.absent =>
-          Render.announce
+          Narration.announce
             ( t"no machine named ${where.or(t"")} is on the swarm or declared",
               FumeBolts(FumeBolts.noMachine) )
 
-          Render.announce
+          Narration.announce
             ( t"  `fume swarm join <invitation> ${where.or(t"")}` admits this one to it" )
 
           Tool.NoMachine
@@ -510,7 +514,7 @@ private def dispatch()
                   ( t"--coverage applies to a run in this process: not with --fork, --machine " +
                       t"or --program" ) )
             else
-              Render.announce(t"preparing coverage of ${coverageTerms.join(t", ")}")
+              Narration.announce(t"preparing coverage of ${coverageTerms.join(t", ")}")
 
               fume.Coverage.plan
                 ( classpath,
@@ -522,17 +526,17 @@ private def dispatch()
           val uncovered: List[Text] = planned(1)
 
           if discovered.nil || chosen.lay(false) { chosen => !discovered.has(chosen) } then
-            Render.announce
+            Narration.announce
               ( program.lay(t"no test suites were found on the classpath"): program =>
                   t"${program.name} named no test suites when asked for them with --suites",
                 FumeBolts(FumeBolts.noSuites) )
 
             NoSuites
           else if suites.nil then
-            Render.announce(t"no suite on the classpath declares a test the selection admits")
+            Narration.announce(t"no suite on the classpath declares a test the selection admits")
             Exit.Ok: Exit
           else if !uncovered.nil then
-            uncovered.each(Render.announce(_))
+            uncovered.each(Narration.announce(_))
             NoCoverage
           else
             // What the suites run from: the classpath as given, or, for coverage, with the
@@ -550,23 +554,25 @@ private def dispatch()
                 if safely(text.as[Double]).lay(false)(_ > 0.0) then t"--scale=$text" else Unset
 
             if durationScale.present && scaleTerm.absent
-            then Render.announce(t"--duration-scale must be a positive number; ignoring it")
+            then Narration.announce(t"--duration-scale must be a positive number; ignoring it")
 
             if durationScale.present && target.present
-            then Render.announce
+            then Narration.announce
               ( t"--target and --duration-scale are mutually exclusive; using --duration-scale" )
 
-            val width: Int = terminalWidth()
-            val terse: Boolean = pyrocosm.Invoker.detect.terse
-            // A screen is a terminal at both ends: with the output piped or redirected there
-            // is no board and no load gauge, and the report is printed once, at the end.
-            val tty: Boolean = pyrocosm.Medium.detect == pyrocosm.Medium.Screen
+            // How the report is printed is Pyrocosm's to say (`Manner`): rich for a reader at a
+            // terminal; terse where the output is piped or an agent reads it, each failed test
+            // a line which names its place; and with a workflow's annotations besides, in
+            // GitHub Actions. The same renderer draws the board and the report, so a result
+            // looks the same on both.
+            val manner: Manner = Manner.detect()
+            val renderer: TerminalRenderer = TerminalRenderer()
 
             import probates.cancelProbate
             import dysasymptotics.linearSize
 
             if chosen.absent && suites.size < discovered.size
-            then Render.announce
+            then Narration.announce
               ( t"the selection reaches ${suites.size} of ${discovered.size} suites" )
 
             // Ctrl+C at the client arrives here as a trapped SIGINT: the current suite's
@@ -584,7 +590,7 @@ private def dispatch()
             val deadline: Optional[Long] = timeout.let(Budget.parse(_))
 
             if timeout.present && deadline.absent
-            then Render.announce
+            then Narration.announce
               ( t"--timeout must be a positive duration such as 90, 45s or 10m; ignoring it" )
 
             val timedOut: Atomic[Boolean] = Atomic(false)
@@ -612,19 +618,18 @@ private def dispatch()
             // same model, so the progress gauge counts every scheduled test of the run and
             // the report renders once, at the end, grouped by suite.
             //
-            // The live board, shown in the terminal by Pyrocosm's frontend, is skipped in
-            // terse mode (CI, Claude Code), where events fold quietly, and for a piped
-            // invocation (the launcher reports whether the client is on a terminal), which
-            // renders once at the end instead. It is built whenever someone can see it: on
-            // this terminal, or through the dashboard `fume serve` is serving.
+            // The live board is a rich report's, on a screen (`Boards.board`): a terse run (CI,
+            // an agent) folds its events quietly, and so does a piped one, each printing its
+            // report once at the end. The run's display is built whenever someone can see
+            // it: on this terminal, or through the dashboard `fume serve` is serving.
             if fork && machine.present
-            then Render.announce(t"--fork does not apply to a remote run; ignoring it")
+            then Narration.announce(t"--fork does not apply to a remote run; ignoring it")
 
             program.let: program =>
               if where.present
-              then Render.announce(t"--machine does not apply to a program; running it here")
+              then Narration.announce(t"--machine does not apply to a program; running it here")
 
-              Render.announce:
+              Narration.announce:
                 t"running ${suites.size} suites of ${program.name} on " +
                   RunRecord.platformName(program.platform)
 
@@ -638,10 +643,10 @@ private def dispatch()
             val legacyFork: Boolean = program.absent && fork && !EventStream.forkable(loader)
 
             val model = Model()
-            val shown: Boolean = !terse && tty && !legacyFork
 
             // The run's name, as its record will have it: the invocation's directory.
             val title: Text = RunRecord.name(workspace, t"${suites.size} suites")
+            val shown: Boolean = !legacyFork && Boards.board(title, manner).present
 
             // The run's progress, forecast from the last run of this classpath where it can
             // be: the board's status line, ticking as the suites go by.
@@ -665,9 +670,13 @@ private def dispatch()
 
             val progress: Progress = Progress(suites, forecast, declared)
 
-            val board: Optional[fume.Board] =
-              if (shown || Server.serving) && !legacyFork then fume.Board(model, title, progress)
+            val display: Optional[Display] =
+              if (shown || Server.serving) && !legacyFork then Display(model, title, progress)
               else Unset
+
+            // The board this terminal shows, which is the display's where there is a screen
+            // for it.
+            val screen: Optional[pyrocosm.Board] = if shown then display.let(_.board) else Unset
 
             // The listing pre-pass over every suite: each runs with `--list` on the event
             // protocol, emitting one `TestScheduled` per admitted test — with its real ref,
@@ -709,7 +718,7 @@ private def dispatch()
 
             val listed: Optional[Boolean] =
               if legacyFork || !wantsBudget then Unset else
-                Render.announce(t"pricing the budget: listing ${suites.size} suites")
+                Narration.announce(t"pricing the budget: listing ${suites.size} suites")
 
                 def collect(event: TestEvent): Unit =
                   model.handle(event)
@@ -730,7 +739,7 @@ private def dispatch()
                     true
 
                   case head :: tail =>
-                    Render.announce(t"  listing $head")
+                    Narration.announce(t"  listing $head")
                     model.enter(head)
 
                     val outcome: Optional[EventStream.Outcome] =
@@ -758,12 +767,14 @@ private def dispatch()
                   val priced: Long = Budget.expected(schedule.toList.to(List))
 
                   if priced == 0L then
-                    Render.announce(t"the selection has no timed measurements; ignoring --target")
+                    Narration.announce:
+                      t"the selection has no timed measurements; ignoring --target"
+
                     Unset
                   else
                     val factor: Text = Budget.factor(nanos, priced)
 
-                    Render.announce:
+                    Narration.announce:
                       t"the selection expects ${Budget.show(priced)} of measurement; " +
                         t"scaling by $factor to fit ${Budget.show(nanos)}"
 
@@ -771,7 +782,7 @@ private def dispatch()
 
             if target.present && scaleTerm.absent && budgetTerm.absent &&
               target.let(Budget.parse(_)).absent
-            then Render.announce
+            then Narration.announce
               ( t"--target must be a positive duration such as 90, 45s or 10m; ignoring it" )
 
             val scaleTerms: List[Text] =
@@ -795,24 +806,24 @@ private def dispatch()
 
             val args: List[Text] = scaleTerms + workerTerms + diagnosisTerms + selectionArgs
 
-            // The load gate, if `--max-load` asked for one. It is entered AFTER the signal
-            // trap above, so Ctrl+C during the wait interrupts the watch and the run below then
-            // finishes immediately without starting a suite. A value that does not parse
-            // (or is not positive) is reported and ignored rather than failing the run: the
-            // gate is an optimisation for measurement quality, never a precondition.
+            // The load gate, if `--max-load` asked for one. It is entered with the run
+            // (`gated`, below), before its board, and AFTER the signal trap above, so Ctrl+C
+            // during the wait interrupts the watch and the run then finishes immediately
+            // without starting a suite. A value that does not parse (or is not positive) is
+            // reported and ignored rather than failing the run: the gate is an optimisation
+            // for measurement quality, never a precondition.
             val threshold: Optional[Double] =
               maxLoad.lay(Unset: Optional[Double]): text =>
                 safely(text.as[Double]).lay(Unset: Optional[Double]): value =>
                   if value > 0.0 then value else Unset
 
             if maxLoad.present && threshold.absent
-            then Render.announce(t"--max-load must be a positive number; not waiting")
+            then Narration.announce(t"--max-load must be a positive number; not waiting")
 
-            threshold.let(Load.settle(_, width, tty, watch)).unit
-
-            // The run is entered in the daemon's journal for its whole duration: it moves
-            // to the completed list at the end, whichever way it ends — and persisted in
-            // the runs directory from this moment, with each suite's frames beside it.
+            // The run is entered in the daemon's journal for its whole duration, its wait for
+            // the load included: it moves to the completed list at the end, whichever way it
+            // ends — and persisted in the runs directory from this moment, with each suite's
+            // frames beside it.
             val journalId: Text =
               Journal.start
                 ( workspace,
@@ -826,7 +837,7 @@ private def dispatch()
 
             Runs.prune(retention)
             Server.open(journalId, model)
-            board.let: board => Server.attach(journalId, board)
+            display.let: display => Server.attach(journalId, display)
 
             // Each suite's number in the run, which names its files in the run directory.
             val numbers: Map[Text, Int] =
@@ -834,48 +845,34 @@ private def dispatch()
 
             def number(suite: Text): Int = numbers(suite).or(0)
 
-            // The frontend holds the run's monitor and its terminal-error tactic, which
-            // outlive it; it is vouched pure so it can be held and stopped from here. The
-            // board opens a moment into the run, so a run that finishes at once never
-            // flashes the alternate screen, and stays up until the LAST suite has streamed
-            // (`model.finish()` below). Leaving it (Escape, Ctrl+C or Ctrl+D) before then
-            // aborts the run.
-            val frontend: Optional[pyrocosm.TerminalFrontend] =
-              if !shown then Unset else board.let: _ =>
-                import strategies.throwUnsafely
-                import fume.Figures.measurable
-                import pyrocosm.standardRendering.{tableStyle, gaugePalette}
-                val occupancy = Tui.Occupancy.Fullscreen
-                scala.caps.unsafe.unsafeAssumePure(pyrocosm.TerminalFrontend(occupancy))
-
-            // Fulfilled when the board has closed and the terminal is restored, so the
-            // report below prints onto the ordinary screen.
-            val closed: Promise[Unit] = Promise()
-
-            // The board's own repaint task: ten times a second at most, whenever events have
-            // marked it, until the run is over. The event consumer only marks.
-            board.let: board =>
+            // The display's own repaint task: ten times a second at most, whenever events have
+            // marked it, until the run is over. The event consumer only marks. Leaving the
+            // board (Escape, Ctrl+C or Ctrl+D) before then interrupts the run, as the signal
+            // does, and is noticed here.
+            display.let: display =>
               async:
                 var tick: Int = 0
 
                 while !model.finished do
-                  board.repaint(force = tick%10 == 0)
+                  display.repaint(force = tick%10 == 0)
+                  if display.board.aborted then watch.interrupt()
                   tick += 1
                   snooze(0.1*Second)
 
               ()
 
-            frontend.let: frontend =>
-              async:
-                try
-                  snooze(0.3*Second)
-
-                  board.let: board =>
-                    if !model.finished then
-                      frontend.run(board.interface):
-                        case pyrocosm.Event.Closed => if !model.finished then watch.interrupt()
-                        case _                     => ()
-                finally closed.offer(())
+            // The run's work, behind the board where this terminal shows one
+            // (`Boards.showing`): the board opens a moment into the work, so a run that
+            // finishes at once never flashes the alternate screen, stays up until the LAST
+            // suite has streamed, and is closed, and the terminal restored, before anything
+            // of the report is printed. The wait for the load comes BEFORE the board, and is
+            // said on standard error: while a board is up, an interrupt is the terminal's to
+            // take, and a wait which may be a long one must end at Ctrl+C.
+            def gated[result](work: => result): result =
+              try
+                threshold.let(Load.settle(_, display, watch))
+                Boards.showing(screen)(work)
+              finally model.finish()
 
             // A handler failure (the model or the board threw) per suite, reported once the
             // board has left the alternate screen so the trace is not lost with it.
@@ -913,7 +910,7 @@ private def dispatch()
                   (failures + remaining.size, ran + remaining.size)
 
                 case head :: tail =>
-                  Render.announce(t"running $head")
+                  Narration.announce(t"running $head")
                   Journal.began(journalId, head)
                   progress.begin(head)
                   val suiteStarted: Instant over Unix = now()
@@ -923,7 +920,7 @@ private def dispatch()
 
                   Journal.record(journalId, head, passed, Unset, suiteStarted, Unset, false)
                   progress.end(head)
-                  Render.announce(if passed then t"$head: passed" else t"$head: FAILED")
+                  Narration.announce(if passed then t"$head: passed" else t"$head: FAILED")
                   val failures2 = if passed then failures else failures + 1
 
                   if !passed && failFast then (failures2, ran + 1)
@@ -948,7 +945,7 @@ private def dispatch()
                 case head :: tail =>
                   // The board owns the screen while it is up; a line printed beneath it
                   // would be lost when the screen is restored.
-                  if board.absent then Render.announce(t"running $head")
+                  if !shown then Narration.announce(t"running $head")
                   Journal.began(journalId, head)
                   progress.begin(head)
                   val suiteStarted: Instant over Unix = now()
@@ -964,7 +961,7 @@ private def dispatch()
                       ( writer,
                         EventStream.Sink.decoding: event =>
                           model.handle(event)
-                          board.let(_.refresh()) )
+                          display.let(_.refresh()) )
 
                   val outcome: Optional[EventStream.Outcome] =
                     try
@@ -1005,7 +1002,7 @@ private def dispatch()
                       next(false, Unset)
 
                     case EventStream.Outcome.Incompatible(theirs, ours) =>
-                      Render.announce
+                      Narration.announce
                         ( program.lay
                             ( t"the classpath was built against an incompatible Soundness; " +
                                 t"using the legacy run" ):
@@ -1013,19 +1010,19 @@ private def dispatch()
                               t"${program.name} was built against an incompatible Soundness",
                           FumeBolts(FumeBolts.incompatible, 1) )
 
-                      Render.announce(t"  the suites' event schema is $theirs")
-                      Render.announce(t"  fume's is                   $ours")
+                      Narration.announce(t"  the suites' event schema is $theirs")
+                      Narration.announce(t"  fume's is                   $ours")
                       (failures, ran, remaining)
 
                     case _ if program.present =>
-                      Render.announce
+                      Narration.announce
                         ( t"could not run $head: is what runs the program on the path?",
                           FumeBolts(FumeBolts.uninvocable) )
 
                       next(false, Unset)
 
                     case _ =>
-                      Render.announce:
+                      Narration.announce:
                         t"the classpath predates event streaming; using the legacy run"
 
                       (failures, ran, remaining)
@@ -1039,7 +1036,7 @@ private def dispatch()
             // here against fume's own Probably exactly as `EventStream` checks a local
             // suite's. Yields as `eventRun` does, with nothing left for the legacy loop.
             def remoteRun(machine: Machine): (Int, Int, List[Text]) =
-              Render.announce(t"connecting to ${machine.name} (${machine.hosts.join(t", ")})")
+              Narration.announce(t"connecting to ${machine.name} (${machine.hosts.join(t", ")})")
 
               // Each entry's digest and bytes: a directory is bundled into a jar first.
               def blob(path: Text): List[(Blobs.Entry, Data)] =
@@ -1056,7 +1053,7 @@ private def dispatch()
               val state: RemoteState = RemoteState(Documenting.totals(model.state()))
 
               def began(suite: Text): Unit =
-                if board.absent then Render.announce(t"running $suite on ${machine.name}")
+                if !shown then Narration.announce(t"running $suite on ${machine.name}")
                 Journal.began(journalId, suite)
                 progress.begin(suite)
                 state.suiteStarted = now()
@@ -1078,17 +1075,17 @@ private def dispatch()
                   if !Array.same(data, probably.Streamer.fingerprint) then
                     state.incompatible = true
 
-                    Render.announce
+                    Narration.announce
                       ( t"$suite was built against an incompatible Soundness; " +
                           t"its events cannot be read",
                         FumeBolts(FumeBolts.incompatible, 2) )
 
                     val ours: Text = probably.Streamer.fingerprint.serialize[Hex]
-                    Render.announce(t"  the suite's event schema is ${data.serialize[Hex]}")
-                    Render.announce(t"  fume's is                   $ours")
+                    Narration.announce(t"  the suite's event schema is ${data.serialize[Hex]}")
+                    Narration.announce(t"  fume's is                   $ours")
                 else if !state.incompatible then
                   model.handle(probably.Streamer.read(data))
-                  board.let(_.refresh())
+                  display.let(_.refresh())
 
               def ended(suite: Text, outcome: Text, exit: Int, detail: Text): Unit =
                 val after: Model.State = model.state()
@@ -1100,15 +1097,15 @@ private def dispatch()
                   case Relay.completed => !state.incompatible && (exit == 0 || emptySelection)
 
                   case Relay.failed =>
-                    Render.announce
+                    Narration.announce
                       ( t"the worker's event consumer failed while $suite was running",
                         FumeBolts(FumeBolts.consumer, 1) )
 
-                    detail.cut(t"\n").each: (line: Text) => Render.announce(t"  $line")
+                    detail.cut(t"\n").each: (line: Text) => Narration.announce(t"  $line")
                     false
 
                   case _ =>
-                    Render.announce
+                    Narration.announce
                       ( t"$suite cannot stream events, so the worker did not run it",
                         FumeBolts(FumeBolts.unstreamable) )
 
@@ -1132,7 +1129,7 @@ private def dispatch()
                   session =>
                     val identity = session.peer.identity
 
-                    Render.announce:
+                    Narration.announce:
                       t"running on ${machine.name}: ${identity.os} ${identity.arch}, " +
                         t"${identity.cores} cores, fume ${session.peer.version}"
 
@@ -1146,7 +1143,7 @@ private def dispatch()
                         if !shipping.nil then
                           val bytes: Long = shipping.fold(0L): (sum, entry) => sum + entry(1).length
 
-                          Render.announce:
+                          Narration.announce:
                             t"shipping ${shipping.size} of ${prepared.size} classpath entries " +
                               t"(${bytes/1024} KiB)"
 
@@ -1172,7 +1169,7 @@ private def dispatch()
                                   recur()
 
                                 case _ =>
-                                  Render.announce
+                                  Narration.announce
                                     ( t"the connection to ${machine.name} was lost",
                                       FumeBolts(FumeBolts.remote, 1) )
 
@@ -1185,7 +1182,7 @@ private def dispatch()
                               recur()
 
                             case Channel.Frame.Message(Relay.Rejected(code, reason)) =>
-                              Render.announce
+                              Narration.announce
                                 ( t"${machine.name} rejected the run: $reason",
                                   FumeBolts.rejected(code) )
 
@@ -1193,7 +1190,7 @@ private def dispatch()
                               ()
 
                             case Channel.Frame.Closed =>
-                              Render.announce
+                              Narration.announce
                                 ( t"the connection to ${machine.name} was lost",
                                   FumeBolts(FumeBolts.remote, 1) )
 
@@ -1217,12 +1214,12 @@ private def dispatch()
                         spin()
 
                       case Channel.Frame.Message(Relay.Rejected(code, reason)) =>
-                        Render.announce
+                        Narration.announce
                           ( t"${machine.name} rejected the run: $reason",
                             FumeBolts.rejected(code) )
 
                       case _ =>
-                        Render.announce
+                        Narration.announce
                           ( t"the connection to ${machine.name} was lost",
                             FumeBolts(FumeBolts.remote, 1) )
 
@@ -1234,13 +1231,13 @@ private def dispatch()
                     import errorDiagnostics.emptyDiagnostics
                     FumeBolts(FumeBolts.connection).carrying(Peer.Error(reason).bolt)
 
-                  Render.announce(Peer.explain(reason), code)
+                  Narration.announce(Peer.explain(reason), code)
 
                   // A machine on the swarm which this one did not join holds no token for
                   // this one to present: runs go to the machine which invited.
                   reason match
                     case Peer.Error.Reason.NoToken(_) =>
-                      Render.announce:
+                      Narration.announce:
                         t"  this machine holds no token for ${machine.name}; `fume swarm join` it"
 
                     case _ => ()
@@ -1262,19 +1259,15 @@ private def dispatch()
             // report renders first and the tail runs legacy.
             val result: (Int, Int, Optional[Doc.Totals]) =
               if machine.present then
-                val (failures, ran, _) = machine.let(remoteRun(_)).or((0, 0, Nil: List[Text]))
-                model.finish()
-
-                frontend.let: frontend =>
-                  frontend.stop()
-                  safely(closed.attend())
+                val (failures, ran, _) =
+                  gated(machine.let(remoteRun(_)).or((0, 0, Nil: List[Text])))
 
                 val document = Documenting.document(model.state())
 
-                board.let: board =>
+                display.let: display =>
                   if Server.serving then
-                    board.refresh(force = true)
-                    Server.detach(journalId, title, board, Captures.blocks(captures.to(List)))
+                    display.refresh(force = true)
+                    Server.detach(journalId, title, display, Captures.blocks(captures.to(List)))
                   else
                     Server.forgo(journalId, title)
 
@@ -1283,22 +1276,26 @@ private def dispatch()
                     val kept: Text = Captures.record(captured).lay(t"not kept"): path =>
                       t"kept in ${path.encode}"
 
-                    Render.announce:
+                    Narration.announce:
                       t"${captured.suite} printed ${captured.lines} lines outside its report; " +
                         t"$kept"
 
                 val totals: Optional[Doc.Totals] =
                   if ran == 0 then Unset else
-                    if watch.interrupted then Render.announce(stopped())
-                    Render.suite(document, width, terse)
+                    if watch.interrupted then Narration.announce(stopped())
+                    Fume.report(Blocks.report(document, manner), manner, renderer)
                     document.totals
 
                 (failures, ran, totals)
               else if legacyFork then
+                gated(())
                 val (failures, ran) = legacyRun(suites, 0, 0)
                 (failures, ran, Unset)
               else if listed == false then
-                Render.announce(t"the classpath cannot stream test events; using the legacy run")
+                // A legacy suite prints its own report as it runs, which a board would hide:
+                // only the wait for the load is behind one.
+                Narration.announce(t"the classpath cannot stream test events; using the legacy run")
+                gated(())
                 val (failures, ran) = legacyRun(suites, 0, 0)
                 (failures, ran, Unset)
               else
@@ -1307,21 +1304,16 @@ private def dispatch()
                 val covering: Boolean =
                   coverage.present && shared.present && fume.Coverage.activate(loader)
 
-                val (failures, ran, rest) = eventRun(suites, 0, 0)
-                model.finish()
-
-                frontend.let: frontend =>
-                  frontend.stop()
-                  safely(closed.attend())
+                val (failures, ran, rest) = gated(eventRun(suites, 0, 0))
 
                 val document = Documenting.document(model.state())
 
                 // The dashboard keeps a finished run's report; a run nobody is serving has
                 // no need of one more full paint of the board.
-                board.let: board =>
+                display.let: display =>
                   if Server.serving then
-                    board.refresh(force = true)
-                    Server.detach(journalId, title, board, Captures.blocks(captures.to(List)))
+                    display.refresh(force = true)
+                    Server.detach(journalId, title, display, Captures.blocks(captures.to(List)))
                   else
                     Server.forgo(journalId, title)
 
@@ -1332,7 +1324,7 @@ private def dispatch()
                     val kept: Text = Captures.record(captured).lay(t"not kept"): path =>
                       t"kept in ${path.encode}"
 
-                    Render.announce:
+                    Narration.announce:
                       t"${captured.suite} printed ${captured.lines} lines outside its report; " +
                         t"$kept"
 
@@ -1357,26 +1349,26 @@ private def dispatch()
                     case _ =>
                       FumeBolts(FumeBolts.consumer, 2)
 
-                  Render.announce
+                  Narration.announce
                     ( t"the event consumer failed while $suite was running; the suite was stopped",
                       code )
 
                   path.let: path =>
-                    Render.announce(t"the stack trace is in ${path.encode}, and follows:")
+                    Narration.announce(t"the stack trace is in ${path.encode}, and follows:")
 
                   trace.cut(t"\n").each: (line: Text) => Err.println(line)
 
                 val totals: Optional[Doc.Totals] =
                   if ran == 0 then Unset else
-                    if watch.interrupted then Render.announce(stopped())
-                    Render.suite(document, width, terse)
+                    if watch.interrupted then Narration.announce(stopped())
+                    Fume.report(Blocks.report(document, manner), manner, renderer)
                     document.totals
 
                 // What each test reached, below the report of how each fared, and kept with
                 // the run.
                 coverage.let: plan =>
                   if !covering
-                  then Render.announce(t"the suites' Probably recorded no coverage for this run")
+                  then Narration.announce(t"the suites' Probably recorded no coverage for this run")
                   else
                     val record: fume.Coverage.Record =
                       fume.Coverage.Record(plan.subjects, fume.Coverage.drain(loader))
@@ -1384,7 +1376,7 @@ private def dispatch()
                     fume.Coverage.report(record).each(Out.println(_))
 
                     Runs.cover(journalId, fume.Coverage.serialize(record)).let: path =>
-                      Render.announce(t"coverage is recorded in $path")
+                      Narration.announce(t"coverage is recorded in $path")
 
                 val (failures2, ran2) =
                   if rest.nil then (failures, ran) else legacyRun(rest, failures, ran)
@@ -1410,17 +1402,17 @@ private def dispatch()
             // The banner renders over the aggregate of every event-run suite; when every
             // suite ran legacy (each rendered its own report already), only the summary
             // line prints.
-            totals.let(Render.finale(_, width, terse))
+            totals.let(Blocks.verdict(_)).let(Fume.report(_, manner, renderer))
 
             // `0 of 0 suites passed` would read like a clean run; nothing ran at all. This
             // is the shape of an abort — Ctrl+C at the load gate, or before the first suite
             // began — and of a selection that admitted no suite.
-            Render.conclude:
+            Narration.conclude:
               if ran == 0 then t"no tests were run" else t"${ran - failures} of $ran suites passed"
 
             // Last, so that it is the line a CI log ends on.
             if timedOut()
-            then Render.announce
+            then Narration.announce
               ( t"the run did not finish within ${Budget.show(deadline.or(0L))}",
                 FumeBolts(FumeBolts.timedOut) )
 
@@ -1429,7 +1421,7 @@ private def dispatch()
             else watch.outcome(if failures == 0 then Exit.Ok: Exit else Tool.Failed)
 
         case _ =>
-          Render.announce
+          Narration.announce
             ( t"at least one --classpath must be specified", FumeBolts(FumeBolts.noClasspath) )
 
           Tool.Missing
@@ -1495,7 +1487,7 @@ private def dispatch()
             val suites: List[Text] = selectSuites(classpath, suite())
 
             if suites.nil then
-              Render.announce
+              Narration.announce
                 ( t"no test suites were found on the classpath", FumeBolts(FumeBolts.noSuites) )
 
               NoSuites
@@ -1534,7 +1526,7 @@ private def dispatch()
                     suites.fold(0): (count, suite) => count + index.open(suite)
 
                 if unlisted > 0 then
-                  Render.announce:
+                  Narration.announce:
                     t"$unlisted declarations name their tests only as the suite runs; " +
                       t"`fume list --scan` runs the suites to list them"
 
@@ -1578,7 +1570,7 @@ private def dispatch()
                 if recur(suites, false) then Tool.Failed else (Exit.Ok: Exit)
 
           case _ =>
-            Render.announce
+            Narration.announce
               ( t"at least one --classpath must be specified", FumeBolts(FumeBolts.noClasspath) )
 
             Tool.Missing
@@ -1609,13 +1601,13 @@ private def dispatch()
           // Where it is served is what was asked, and is said on standard output.
           port(20) match
             case port: Int =>
-              Render.conclude(t"serving MCP at http://localhost:$port/mcp while the daemon runs")
+              Narration.conclude(t"serving MCP at http://localhost:$port/mcp while the daemon runs")
 
-              Render.conclude:
+              Narration.conclude:
                 t"the machine's Pyrocosm hub serves it with every tool's, at its own /mcp"
 
             case _ =>
-              Render.announce(t"the MCP server is not being served: its port could not be taken")
+              Narration.announce(t"the MCP server is not being served: its port could not be taken")
 
           Exit.Ok: Exit
 
@@ -1648,10 +1640,10 @@ private def dispatch()
 
           case identity: Peer.Identity =>
             val number: Int = port.number.or(Relay.port)
-            Render.announce(t"this machine's identity is ${Peer.render(identity.fingerprint)}")
-            Render.announce(t"listening for fume controllers on port $number (Ctrl+C to stop)")
+            Narration.announce(t"this machine's identity is ${Peer.render(identity.fingerprint)}")
+            Narration.announce(t"listening for fume controllers on port $number (Ctrl+C to stop)")
 
-            Render.announce:
+            Narration.announce:
               t"`fume swarm invite` here admits another machine, which then runs with --machine"
 
             Runs.locate()
@@ -1668,11 +1660,11 @@ private def dispatch()
 
             Attend.until(stopped())(())
             fume.Worker.service.stop()
-            Render.announce(t"the listener has stopped")
+            Narration.announce(t"the listener has stopped")
             Exit.Ok: Exit
 
           case _ =>
-            Render.announce
+            Narration.announce
               ( t"this machine's identity could not be created; is `keytool` available?",
                 FumeBolts(FumeBolts.identity) )
 
@@ -1694,7 +1686,7 @@ private def dispatch()
             Fume.unimplemented(t"fume watch")
 
           case _ =>
-            Render.announce
+            Narration.announce
               ( t"at least one --classpath must be specified", FumeBolts(FumeBolts.noClasspath) )
 
             Tool.Missing
@@ -1947,7 +1939,7 @@ private def forkSuite
       job.exitStatus() == Exit.Ok
 
   . or:
-      Render.announce(t"could not invoke $suite", FumeBolts(FumeBolts.uninvocable))
+      Narration.announce(t"could not invoke $suite", FumeBolts(FumeBolts.uninvocable))
       false
 
 // Runs one suite the LEGACY way: in-process through `Suite#invoke` (the suite renders its
@@ -1968,13 +1960,8 @@ private def invokeSuite
   else
     // The suite renders its own report through the JVM's streams; here they are the terminal's.
     Stdio.divert(summon[Stdio])(Suites.invoke(classpath, suite, args)).or:
-      Render.announce(t"$suite could not be run in-process; running it in a separate JVM")
+      Narration.announce(t"$suite could not be run in-process; running it in a separate JVM")
       forkSuite(classpath, suite, args, abort, run)
-
-// The terminal's width, as every tool reads it. A method of its own, outside the inlined
-// dispatch: read there, the `safely` region's tactic and the inlined `Environment` parameter's
-// capture sets do not reconcile.
-private def terminalWidth()(using Environment): Int = Fume.columns
 
 // A first word which is no subcommand: the usage every tool prints, on standard error.
 private def usage()(using Cli, Resident): Execution =

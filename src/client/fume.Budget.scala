@@ -34,8 +34,8 @@ package fume
 
 import soundness.*
 
-import fume.Figures.measurable
 import probably.TestEvent
+import textMetrics.uniformMetric
 
 // The arithmetic behind `--target`: a whole run's measurement time, budgeted. The schedule
 // pre-pass (`--list` on the event protocol) streams one `TestScheduled` per admitted test,

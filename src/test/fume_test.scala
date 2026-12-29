@@ -377,79 +377,31 @@ object Tests extends Suite(m"Fume tests"):
 
     . assert(_ == (Unset, Unset))
 
-    // The load gate's scale is fixed explicitly in these tests rather than derived from the
-    // target: `Load.Scale.apply` sizes the top of the scale from the core count, which
-    // differs between machines.
-    test(m"the log scale places each octave at an equal fraction"):
-      val scale = Load.Scale(1.0, 16.0, 40)
-      List(1.0, 2.0, 4.0, 8.0, 16.0).map(scale.column(_))
+    test(m"the load gate's gauge is empty where the wait begins and full at the target"):
+      List(Load.nearness(8.0, 8.0, 1.0), Load.nearness(8.0, 1.0, 1.0), Load.nearness(8.0, 0.5, 1.0))
 
-    . assert(_ == List(0, 10, 20, 30, 40))
+    . assert(_ == List(0.0, 1.0, 1.0))
 
-    test(m"a load below the bottom of the scale clamps to the left edge"):
-      Load.Scale(1.0, 16.0, 40).column(0.1)
+    test(m"the load gate's gauge is logarithmic, each halving of the load an equal step"):
+      List(4.0, 2.0).map: load => (Load.nearness(8.0, load, 1.0)*300.0 + 0.5).toInt
 
-    . assert(_ == 0)
+    . assert(_ == List(100, 200))
 
-    test(m"an idle machine has no logarithm and clamps to the left edge"):
-      Load.Scale(1.0, 16.0, 40).column(0.0)
+    test(m"a load which rises past where the wait began empties the gauge, and no further"):
+      Load.nearness(4.0, 16.0, 1.0)
 
-    . assert(_ == 0)
+    . assert(_ == 0.0)
 
-    test(m"a load above the top of the scale clamps to the right edge"):
-      Load.Scale(1.0, 16.0, 40).column(64.0)
+    test(m"the wait for the load is an activity captioned with the load and the target"):
+      val activity: pyrocosm.Activity = Load.waiting(4.0, 2.0, 1.0)
 
-    . assert(_ == 40)
+      val half: Boolean = activity.status match
+        case pyrocosm.Status.Fraction(value) => (value*100.0 + 0.5).toInt == 50
+        case _                               => false
 
-    test(m"the ruler marks each power of two in subscript digits"):
-      Load.ruler(Load.Scale(1.0, 16.0, 40), 46)
+      (Inline.plain(activity.title), half)
 
-    . assert(_ == t"╷₁        ╷₂        ╷₄        ╷₈        ╷₁₆")
-
-    test(m"a ruler with no room for the topmost label drops it"):
-      Load.ruler(Load.Scale(1.0, 16.0, 40), 40)
-
-    . assert(_ == t"╷₁        ╷₂        ╷₄        ╷₈")
-
-    test(m"a narrow ruler crowds its marks rather than garbling them"):
-      Load.ruler(Load.Scale(1.0, 16.0, 8), 8)
-
-    . assert(_ == t"╷₁╷₂╷₄╷₈")
-
-    test(m"the bar measures the load in eighths of a cell"):
-      Load.Scale(1.0, 16.0, 40).eighths(4.0)
-
-    . assert(_ == 160L)
-
-    test(m"a wholly filled or wholly empty cell is a space on its own colour"):
-      List(Load.glyph(0), Load.glyph(8))
-
-    . assert(_ == List(t" ", t" "))
-
-    test(m"a cell the fill boundary falls inside takes an eighth-block glyph"):
-      List(Load.glyph(1), Load.glyph(3), Load.glyph(7))
-
-    . assert(_ == List(t"▏", t"▍", t"▉"))
-
-    test(m"the bar spans exactly the width it is given"):
-      Load.bar(4.0, 8.0, Load.Scale(1.0, 16.0, 40)).plain
-
-    . assert(_ == t" "*40)
-
-    test(m"a cell below the target is coloured 'pass'"):
-      Load.colour(8, 29, 30)
-
-    . assert(_ == Palette.pass)
-
-    test(m"a cell at or past the target is coloured 'warning'"):
-      Load.colour(8, 30, 30)
-
-    . assert(_ == Palette.warning)
-
-    test(m"an unfilled cell is track, whichever side of the target it falls"):
-      List(Load.colour(0, 29, 30), Load.colour(0, 31, 30))
-
-    . assert(_ == List(Palette.track, Palette.track))
+    . assert(_ == (t"load average 2.00; waiting for it to fall below 1.00", true))
 
     test(m"a load average renders to two decimal places"):
       List(Load.show(0.5), Load.show(12.0), Load.show(1.05))
@@ -1079,14 +1031,14 @@ object Tests extends Suite(m"Fume tests"):
         val serving: Boolean = Server.serving
         Server.serving = true
         val run: Text = t"turning-run"
-        val board = fume.Board(gridModel(), t"A")
+        val board = fume.Display(gridModel(), t"A")
         Server.attach(run, board)
         board.refresh(force = true)
-        val declared: List[Text] = leading(board.webResults().to[List])
-        val button: Optional[pyrocosm.Action] = buttons(board.webResults().to[List]).head
+        val declared: List[Text] = leading(board.webResults.to[List])
+        val button: Optional[pyrocosm.Action] = buttons(board.webResults.to[List]).head
         val pressed: Optional[Boolean] = button.let(Server.turn(run, _))
-        val live: List[Text] = leading(board.webResults().to[List])
-        val terminal: List[Text] = leading(board.results().to[List])
+        val live: List[Text] = leading(board.webResults.to[List])
+        val terminal: List[Text] = leading(board.results.to[List])
         Server.detach(run, t"A", board, Nil)
         val kept: List[Text] = Server.done(run).bind(reported(_))
         val again: Optional[Boolean] = button.let(Server.turn(run, _))
@@ -1188,6 +1140,139 @@ object Tests extends Suite(m"Fume tests"):
         Blocks.failures(failed(TestEvent.DetailMessage(testA1, t"no"))).size
 
       . assert(_ == 0)
+
+    suite(m"The printed report"):
+      // A test declared at a place, which failed: its row of the results, and what it recorded.
+      val placed: TestEvent.Ref = testA1.copy(file = t"src/test/a.scala", line = 12)
+
+      def reported(details: TestEvent*): Doc.Document =
+        Doc.Document
+          ( List(Doc.SummaryRow(Doc.Status.Fail, placed, 1, 0L, 0L, 0L)),
+            Doc.Totals(0, 1, 0, 0, List(Doc.Status.Fail)),
+            Nil,
+            List((placed, details.to(List))),
+            Nil,
+            false )
+
+      val contrasted: TestEvent.DetailCompare =
+        TestEvent.DetailCompare
+          ( placed,
+            t"Courtier(Hamlet,30)",
+            t"Courtier(Hamlet,31)",
+            List
+              ( TestEvent.CompareRow(0, t"", t"different", t"Courtier(Hamlet,30)",
+                  t"Courtier(Hamlet,31)", t""),
+                TestEvent.CompareRow(1, t"age", t"different", t"30", t"31", t"") ) )
+
+      val thrown: TestEvent.DetailThrows =
+        TestEvent.DetailThrows
+          ( placed,
+            false,
+            TestEvent.Trace
+              ( List
+                  ( TestEvent.TraceComponent
+                      ( t"IllegalStateException",
+                        t"no",
+                        List
+                          ( TestEvent.Frame(t"a.Suite", t"run", t"a.scala", 12),
+                            TestEvent.Frame(t"probably.Runner", t"run", t"r.scala", 3) ) ) ) ) )
+
+      def lines(blocks: List[Block]): List[Text] = blocks.bind:
+        case diagnostic: Block.Diagnostic => List(pyrocosm.Reports.line(diagnostic))
+        case _                            => Nil
+
+      def kinds(blocks: List[Block]): List[Text] = blocks.map:
+        case Block.Table(_, _, _)               => t"table"
+        case Block.Heading(_, _, _)             => t"heading"
+        case Block.Diagnostic(_, _, _, _, _, _) => t"diagnostic"
+        case _                                  => t"other"
+
+      def tables(blocks: List[Block]): Int = kinds(blocks).count(_ == t"table")
+
+      def paragraphs(blocks: List[Block]): List[Text] = blocks.map:
+        case Block.Paragraph(content) => Inline.plain(content)
+        case _                        => t""
+
+      def details(blocks: List[Block]): List[Int] = blocks.bind:
+        case Block.Diagnostic(_, _, _, _, detail, _) => List(detail.size)
+        case _                                       => Nil
+
+      test(m"a failed test is a diagnostic at its declaration which says what was observed"):
+        lines(Blocks.diagnoses(reported(contrasted)))
+
+      . assert:
+          _ ==
+            List
+              ( t"src/test/a.scala:12: error: a1 (000002) Expected: Courtier(Hamlet,30); " +
+                t"observed: Courtier(Hamlet,31)" )
+
+      test(m"a failed test which recorded nothing is still a diagnostic"):
+        lines(Blocks.diagnoses(reported()))
+
+      . assert(_ == List(t"src/test/a.scala:12: error: a1 (000002) Test failed"))
+
+      test(m"a rich report sets a failure's evidence beneath its diagnostic, and nowhere else"):
+        val blocks: List[Block] = Blocks.diagnoses(reported(contrasted), pyrocosm.Manner.Rich)
+        (blocks.size, details(blocks))
+
+      . assert(_ == (1, List(2)))
+
+      test(m"a terse report follows a failure's line with its evidence, under the test's name"):
+        val blocks: List[Block] = Blocks.diagnoses(reported(contrasted), pyrocosm.Manner.Terse)
+        (blocks.size, details(blocks), tables(blocks))
+
+      . assert(_ == (4, List(0), 1))
+
+      test(m"a thrown exception's trace ends where the test framework begins"):
+        Blocks.diagnoses(reported(thrown)).bind:
+          case Block.Diagnostic(_, _, _, _, detail, _) =>
+            detail.bind:
+              case Block.Trace(stacks) => stacks.map: stack => (stack.className, stack.frames.size)
+              case _                   => Nil
+
+          case _ =>
+            Nil
+
+      . assert(_ == List((t"IllegalStateException", 1)))
+
+      test(m"a fatal error is a diagnostic of no place, which names the tests it struck"):
+        val trace: TestEvent.Trace = thrown.stack
+        val struck: List[(TestEvent.Trace, List[TestEvent.Ref])] = List((trace, List(placed)))
+        val document = reported().copy(results = Nil, failures = Nil, fatals = struck)
+        lines(Blocks.fatals(document))
+
+      . assert:
+          _ ==
+            List
+              ( t"error: A fatal error occurred while a1 was running. IllegalStateException: no" )
+
+      test(m"the report is its results, then what failed, and nothing where nothing ran"):
+        val empty = Doc.Document(Nil, Doc.Totals.zero, Nil, Nil, Nil, true)
+
+        ( kinds(Blocks.report(reported(contrasted), pyrocosm.Manner.Terse)),
+          paragraphs(Blocks.report(empty)) )
+
+      . assert:
+          _ ==
+            ( List(t"heading", t"table", t"diagnostic", t"other", t"other", t"table"),
+              List(t"No tests matched the selection.") )
+
+      test(m"the verdict's counts are one sentence, the same however the report is printed"):
+        Blocks.verdict(Doc.Totals(210, 3, 1, 0, List(Doc.Status.Pass, Doc.Status.Fail))).bind:
+          case Block.Notice(_, title, _) => List(title.lay(t"")(Inline.plain(_)))
+          case Block.Paragraph(content)  => List(Inline.plain(content))
+          case _                         => Nil
+
+      . assert:
+          _ ==
+            List
+              ( t"FAIL", t"210 passed, 3 failed, 1 aspire-passed, 0 aspire-failed, 214 total",
+                t"Check Pass   Cross Fail" )
+
+      test(m"a run of no tests has no verdict but to say so"):
+        Blocks.verdict(Doc.Totals.zero)
+
+      . assert(_ == List(Block.paragraph(t"No tests were run.")))
 
     suite(m"Progress"):
       def observed(suite: Text, tests: Int, millis: Long): RunRecord.Suite =
@@ -2577,7 +2662,7 @@ object Tests extends Suite(m"Fume tests"):
         val stream: java.io.PrintStream = java.io.PrintStream(buffer, true, "UTF-8")
         given Stdio = Stdio(null, stream, null, termcapDefinitions.basicTermcap)
         val message: Text = t"no test suites were found on the classpath"
-        Render.announce(message, FumeBolts(FumeBolts.noSuites))
+        Narration.announce(message, FumeBolts(FumeBolts.noSuites))
         buffer.toString("UTF-8").nn.tt.trim
 
       . assert(_ == t"↯/f.31.3 no test suites were found on the classpath")
@@ -2587,7 +2672,7 @@ object Tests extends Suite(m"Fume tests"):
         val buffer: java.io.ByteArrayOutputStream = java.io.ByteArrayOutputStream()
         val stream: java.io.PrintStream = java.io.PrintStream(buffer, true, "UTF-8")
         given Stdio = Stdio(null, stream, null, termcapDefinitions.basicTermcap)
-        Render.announce(t"running a.Suite")
+        Narration.announce(t"running a.Suite")
         buffer.toString("UTF-8").nn.tt.trim
 
       . assert(_ == t"running a.Suite")
@@ -2597,8 +2682,8 @@ object Tests extends Suite(m"Fume tests"):
         val buffer: java.io.ByteArrayOutputStream = java.io.ByteArrayOutputStream()
         val stream: java.io.PrintStream = java.io.PrintStream(buffer, true, "UTF-8")
         given Stdio = Stdio(stream, null, null, termcapDefinitions.basicTermcap)
-        Render.conclude(t"2 of 2 suites passed")
-        Render.announce(t"running a.Suite")
+        Narration.conclude(t"2 of 2 suites passed")
+        Narration.announce(t"running a.Suite")
         buffer.toString("UTF-8").nn.tt.trim
 
       . assert(_ == t"2 of 2 suites passed")

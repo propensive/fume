@@ -37,11 +37,12 @@ import soundness.*
 import Doc.{Column, Datum, Document, Group, Spark, Status, SummaryRow}
 import dysasymptotics.linearSize
 import probably.TestEvent
-import pyrocosm.{Block, Glyph, Inline, Tone}
+import pyrocosm.{Block, Glyph, Inline, Manner, Tone}
 
 // Fume's report as Pyrocosm's semantic blocks: what each datum, table and group *is*, with the
-// appearance left to whichever renderer shows it. The static report (`Render`) still draws its
-// own teletype for now; the live board is built from these.
+// appearance left to whichever renderer shows it. The live board, the dashboard and the report
+// a run prints when it is over are all built from these, so the same result looks the same in
+// each.
 object Blocks:
   private def toned(tone: Tone, text: Text): Inline = Inline.Toned(tone, Inline.text(text))
 
@@ -408,79 +409,285 @@ object Blocks:
 
     pyrocosm.Activity(t"progress", Inline.text(caption), status, state = List(verdict))
 
+  private val space: Text = t"\u00a0"
+
+  private def dissection(rows: List[TestEvent.DissectRow]): Block =
+    val origin: Int = rows.head.let(_.start).or(0)
+
+    // Only a predicate short enough not to wrap is laid out as it was written.
+    val aligned: Boolean =
+      !rows.exists(_.code.contains(t"\n")) &&
+        rows.all: row => (row.start - origin).max(0) + row.code.length <= 60
+
+    val rows0: List[Block.Row] = rows.map: (row: TestEvent.DissectRow) =>
+      val indent: Text =
+        if aligned then space*(row.start - origin).max(0) else space*(row.depth*2)
+
+      val failing: Boolean = row.depth == 0 || row.kind == t"thrown"
+      val expression: Text = t"$indent${row.code.sub(t"\n", t" ")}"
+
+      Block.Row
+        ( List(Block.Cell(Inline.text(expression)), Block.Cell(Inline.text(row.value))),
+          if failing then Tone.Failure else Unset )
+
+    Block.Table
+      ( List
+          ( Block.Column(Inline.text(t"Expression"), sizing = Block.Sizing.Rigid),
+            Block.Column(Inline.text(t"Value"), sizing = Block.Sizing.Stretch) ),
+        rows0 )
+
+  private def comparison(rows: List[TestEvent.CompareRow]): Block =
+    val rows0: List[Block.Row] = rows.map: (row: TestEvent.CompareRow) =>
+      val label: Text = if row.label == t"" then t"•" else row.label
+
+      Block.Row
+        ( List
+            ( Block.Cell(Inline.text(t"${space*(row.depth*2)}$label")),
+              Block.Cell(Inline.text(row.left)),
+              Block.Cell(Inline.text(row.right)) ),
+          if row.kind == t"different" then Tone.Failure else Unset )
+
+    Block.Table
+      ( List
+          ( Block.Column(Nil, sizing = Block.Sizing.Rigid),
+            Block.Column(Inline.text(t"Expected"), sizing = Block.Sizing.Stretch),
+            Block.Column(Inline.text(t"Observed"), sizing = Block.Sizing.Paragraph) ),
+        rows0 )
+
+  // The tables of a failure's details: a dissection's, and a comparison's of several rows.
+  private def tables(details: List[TestEvent]): List[Block] = details.bind: (detail: TestEvent) =>
+    detail match
+      case TestEvent.DetailDissection(_, _, rows, reproducible) =>
+        val warning: List[Block] =
+          if reproducible then Nil else
+            List:
+              Block.Paragraph:
+                List:
+                  toned
+                    ( Tone.Failure,
+                      t"The predicate did not fail when it was evaluated again." )
+
+        dissection(rows) :: warning
+
+      case TestEvent.DetailCompare(_, _, _, rows) =>
+        if rows.size > 1 then List(comparison(rows)) else Nil
+
+      case _ =>
+        Nil
+
   // The details of the failed tests, as tables: for each, its dissected predicate — one row
   // for every subexpression which was evaluated, the whole predicate first, each set under its
   // place in the line when the predicate was written on one — and, for an equality, the
   // contrast of its two sides. A failure which recorded neither has nothing to tabulate.
   def failures(document: Document): List[Block] =
-    val space: Text = t"\u00a0"
+    document.failures.bind: (failure: (TestEvent.Ref, List[TestEvent])) =>
+      val blocks: List[Block] = tables(failure(1))
+      if blocks.nil then Nil else Block.Paragraph(caption(failure(0))) :: blocks
 
-    def dissection(rows: List[TestEvent.DissectRow]): Block =
-      val origin: Int = rows.head.let(_.start).or(0)
+  // ---------------------------------------------------------------- the printed report
 
-      // Only a predicate short enough not to wrap is laid out as it was written.
-      val aligned: Boolean =
-        !rows.exists(_.code.contains(t"\n")) &&
-          rows.all: row => (row.start - origin).max(0) + row.code.length <= 60
+  // What a failed test's details come to, in a sentence: what was expected and what observed,
+  // the subexpression which decided it, or what was thrown.
+  def explanation(details: List[TestEvent]): Text =
+    def flat(text: Text): Text = text.sub(t"\n", t" ")
 
-      val rows0: List[Block.Row] = rows.map: (row: TestEvent.DissectRow) =>
-        val indent: Text =
-          if aligned then space*(row.start - origin).max(0) else space*(row.depth*2)
+    details.head.lay(t"Test failed"):
+      case TestEvent.DetailThrows(_, check, trace) =>
+        val className: Text = trace.components.head.let(_.className).or(t"")
+        val message: Text = trace.components.head.let(_.message).or(t"")
 
-        val failing: Boolean = row.depth == 0 || row.kind == t"thrown"
-        val expression: Text = t"$indent${row.code.sub(t"\n", t" ")}"
+        if check then Figures.abbreviate(t"Check threw $className: ${flat(message)}")
+        else Figures.abbreviate(t"Threw $className: ${flat(message)}")
 
-        Block.Row
-          ( List(Block.Cell(Inline.text(expression)), Block.Cell(Inline.text(row.value))),
-            if failing then Tone.Failure else Unset )
+      case TestEvent.DetailCompare(_, expected, found, _) =>
+        Figures.abbreviate(t"Expected: ${flat(expected)}; observed: ${flat(found)}")
 
-      Block.Table
-        ( List
-            ( Block.Column(Inline.text(t"Expression"), sizing = Block.Sizing.Rigid),
-              Block.Column(Inline.text(t"Value"), sizing = Block.Sizing.Stretch) ),
-          rows0 )
+      case TestEvent.DetailDissection(_, source, rows, _) =>
+        rows.head.lay(Figures.abbreviate(flat(source))): row =>
+          Figures.abbreviate(t"${flat(row.code)} was ${flat(row.value)}")
 
-    def comparison(rows: List[TestEvent.CompareRow]): Block =
-      val rows0: List[Block.Row] = rows.map: (row: TestEvent.CompareRow) =>
-        val label: Text = if row.label == t"" then t"•" else row.label
+      case TestEvent.DetailMessage(_, message) =>
+        Figures.abbreviate(flat(message))
 
-        Block.Row
-          ( List
-              ( Block.Cell(Inline.text(t"${space*(row.depth*2)}$label")),
-                Block.Cell(Inline.text(row.left)),
-                Block.Cell(Inline.text(row.right)) ),
-            if row.kind == t"different" then Tone.Failure else Unset )
+      case _ =>
+        t"Test failed"
 
-      Block.Table
-        ( List
-            ( Block.Column(Nil, sizing = Block.Sizing.Rigid),
-              Block.Column(Inline.text(t"Expected"), sizing = Block.Sizing.Stretch),
-              Block.Column(Inline.text(t"Observed"), sizing = Block.Sizing.Paragraph) ),
-          rows0 )
+  // A stack trace as the events carry one, which is less than digression knows of it: each
+  // exception's class and message, and each frame's class, method, file and line. A failure's
+  // trace is cropped where the test framework begins: everything from the first `probably.`
+  // frame down is the runner and its transport, and not the test.
+  def trace(trace: TestEvent.Trace, crop: Boolean = false): Block =
+    def frame(frame: TestEvent.Frame): Block.Trace.Frame =
+      val namespace: Text = frame.className.cut(t".").skip(1, Rtl).join(t".")
+      Block.Trace.Frame(namespace, frame.className, frame.method, frame.file, frame.line)
 
-    def tables(details: List[TestEvent]): List[Block] = details.bind: (detail: TestEvent) =>
+    Block.Trace:
+      trace.components.map: (component: TestEvent.TraceComponent) =>
+        val frames: List[TestEvent.Frame] =
+          if !crop then component.frames
+          else component.frames.keep(!_.className.starts(t"probably."))
+
+        Block.Trace.Stack
+          ( t"",
+            component.className,
+            Inline.text(Figures.abbreviate(component.message)),
+            frames.map(frame) )
+
+  // Everything a failed test recorded of its failure, in the order it recorded it: what was
+  // thrown, with its trace; the two sides of an equality, and their contrast; a dissected
+  // predicate; the values captured beside it; and whatever the test said for itself.
+  // What the diagnostic's own sentence has already said in full is not said again beneath it.
+  private def evidence(details: List[TestEvent]): List[Block] =
+    val said: Text = explanation(details)
+
+    details.bind: (detail: TestEvent) =>
       detail match
-        case TestEvent.DetailDissection(_, _, rows, reproducible) =>
-          val warning: List[Block] =
-            if reproducible then Nil else
-              List:
-                Block.Paragraph:
-                  List:
-                    toned
-                      ( Tone.Failure,
-                        t"The predicate did not fail when it was evaluated again." )
+        case TestEvent.DetailMessage(_, message) if message == said =>
+          Nil
 
-          dissection(rows) :: warning
+        case TestEvent.DetailThrows(_, check, stack) =>
+          val said: Text =
+            if check then t"An exception was thrown while checking the test predicate:"
+            else t"An exception was thrown while running the test:"
 
-        case TestEvent.DetailCompare(_, _, _, rows) =>
-          if rows.size > 1 then List(comparison(rows)) else Nil
+          List(Block.paragraph(said), trace(stack, crop = true))
+
+        case TestEvent.DetailCompare(_, expected, found, _) =>
+          val sides: Block =
+            Block.Record
+              ( List
+                  ( Block.Entry(Inline.text(t"Expected"), List(Block.paragraph(expected))),
+                    Block.Entry(Inline.text(t"Observed"), List(Block.paragraph(found))) ) )
+
+          sides :: tables(List(detail))
+
+        case TestEvent.DetailDissection(_, _, _, _) =>
+          tables(List(detail))
+
+        case TestEvent.DetailCaptures(_, values) =>
+          val rows: List[Block.Row] = values.to[List].map: (pair: (Text, Text)) =>
+            Block.Row(List(Block.Cell(Inline.text(pair(0))), Block.Cell(Inline.text(pair(1)))))
+
+          List:
+            Block.Table
+              ( List
+                  ( Block.Column(Inline.text(t"Expression"), sizing = Block.Sizing.Rigid),
+                    Block.Column(Inline.text(t"Value"), sizing = Block.Sizing.Stretch) ),
+                rows )
+
+        case TestEvent.DetailMessage(_, message) =>
+          List(Block.paragraph(message))
 
         case _ =>
           Nil
 
-    document.failures.bind: (failure: (TestEvent.Ref, List[TestEvent])) =>
-      val blocks: List[Block] = tables(failure(1))
-      if blocks.nil then Nil else Block.Paragraph(caption(failure(0))) :: blocks
+  // Where a test was declared, for a diagnostic of it to point at.
+  private def location(ref: TestEvent.Ref): Optional[Block.Location] =
+    if ref.file == t"" then Unset
+    else Block.Location(ref.file, if ref.line > 0 then ref.line else Unset)
+
+  // Each failed test as a diagnostic, which is what it is: something wrong, at a place. It is
+  // headed by the test's name and hash, says what its details come to (`explanation`), and
+  // points at the test's declaration, so that a terse report has a line for it which an
+  // editor can follow, and a workflow an annotation against its file. Every failed test has
+  // one, whether or not the run recorded details of it: a plain `assert` records none.
+  //
+  // What the test recorded stands beneath its diagnostic in a rich report. A terse one prints
+  // a diagnostic as its line alone, so there the evidence follows as blocks of the report,
+  // under the test's name: an agent reading a log has the dissection a reader at a terminal
+  // has.
+  def diagnoses(document: Document, manner: Manner = Manner.Rich): List[Block] =
+    val failed: List[SummaryRow] = document.results.filter(_.status.failed)
+
+    failed.bind: (row: SummaryRow) =>
+      val details: List[TestEvent] = document.failures.seek(_(0).id == row.ref.id).lay(Nil)(_(1))
+      val headline: Block = Block.paragraph(t"${row.ref.name} (${row.ref.id})")
+      val message: List[Block] = List(headline, Block.paragraph(explanation(details)))
+      val found: List[Block] = evidence(details)
+
+      if manner == Manner.Rich
+      then List(Block.Diagnostic(Tone.Failure, location(row.ref), message, detail = found))
+      else
+        val diagnostic: Block = Block.Diagnostic(Tone.Failure, location(row.ref), message)
+
+        if found.nil then List(diagnostic)
+        else diagnostic :: Block.Paragraph(caption(row.ref)) :: found
+
+  // A fatal error, which ended a suite from outside any test: a diagnostic of no place, with
+  // the tests which were running when it struck, and its trace beneath.
+  def fatals(document: Document, manner: Manner = Manner.Rich): List[Block] =
+    document.fatals.bind: (fatal: (TestEvent.Trace, List[TestEvent.Ref])) =>
+      val active: List[TestEvent.Ref] = fatal(1)
+
+      val said: Text =
+        if active.nil then t"No tests were active when a fatal error occurred."
+        else
+          val verb: Text = if active.size == 1 then t"was" else t"were"
+          t"A fatal error occurred while ${active.map(_.name).join(t", ")} $verb running."
+
+      val thrown: Text = fatal(0).components.head.lay(t""): component =>
+        Figures.abbreviate(t"${component.className}: ${component.message.sub(t"\n", t" ")}")
+
+      val message: List[Block] = List(Block.paragraph(said), Block.paragraph(thrown))
+      val stack: Block = trace(fatal(0))
+
+      if manner == Manner.Rich
+      then List(Block.Diagnostic(Tone.Failure, Unset, message, detail = List(stack)))
+      else List(Block.Diagnostic(Tone.Failure, Unset, message), stack)
+
+  // The report a run prints when it is over: the table of every test's result, each
+  // measurement group, and then what went wrong, a diagnostic for each failed test and each
+  // fatal error. The diagnostics are printed on standard error and the rest on standard
+  // output, in whichever manner (`Reports`), so the report piped to a file is the results, and
+  // what failed is still seen.
+  def report(document: Document, manner: Manner = Manner.Rich): List[Block] =
+    val heading: List[Block] =
+      if document.results.nil then Nil else List(Block.Heading(2, Inline.text(t"Test results")))
+
+    val unmatched: List[Block] =
+      if document.nothingMatched then List(Block.paragraph(t"No tests matched the selection."))
+      else Nil
+
+    heading + results(document.results).lay(Nil: List[Block])(List(_)) +
+      document.groups.map(group(_)) + diagnoses(document, manner) + fatals(document, manner) +
+      unmatched
+
+  // The marks a run's tests took, each beside what it means: the legend of the results table,
+  // which explains only the marks the run produced, in the order the table might show them.
+  def legend(statuses: List[Status]): Optional[Block] =
+    val order: List[Status] =
+      List
+        ( Status.Pass, Status.Bench, Status.Stress, Status.Profile, Status.AspirePass,
+          Status.Throws, Status.Fail, Status.AspireFail, Status.Mixed, Status.CheckThrows )
+
+    val shown: List[Status] = order.filter(statuses.has(_))
+
+    def entry(status: Status): List[Inline] =
+      mark(status) + List(Inline.Textual(t" ${status.describe}"))
+
+    if shown.nil then Unset else
+      Block.Paragraph:
+        shown.indexed.bind: (status: Status, index: Ordinal) =>
+          if index.n0 == 0 then entry(status) else Inline.Textual(t"   ") :: entry(status)
+
+  // The end of the whole run, ruled off from the report above it: its verdict, the counts
+  // behind it, and the legend. The counts are one sentence, the same in every manner, which
+  // is the line a script reads a run by.
+  def verdict(totals: Doc.Totals): List[Block] =
+    if totals.total == 0 then List(Block.paragraph(t"No tests were run.")) else
+      val tone: Tone = if totals.pass then Tone.Success else Tone.Failure
+      val word: Text = if totals.pass then t"PASS" else t"FAIL"
+
+      def count(number: Int, what: Text): List[Inline] =
+        List(Inline.Strong(Inline.text(number.show)), Inline.Textual(t" $what"))
+
+      val counts: List[Inline] =
+        count(totals.passed, t"passed, ") + count(totals.failed, t"failed, ") +
+          count(totals.aspirePassed, t"aspire-passed, ") +
+          count(totals.aspireFailed, t"aspire-failed, ") + count(totals.total, t"total")
+
+      List(Block.Rule(), Block.Notice(tone, Inline.text(word), Nil), Block.Paragraph(counts)) +
+        legend(totals.statuses).lay(Nil: List[Block])(List(_))
 
   // The board: the live table of checks, then every measurement group, with the dashboard's
   // charts among them when given.

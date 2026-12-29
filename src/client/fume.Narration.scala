@@ -34,46 +34,23 @@ package fume
 
 import soundness.*
 
-// What remains of the hand-rolled live board, which Pyrocosm's `Board` and `TerminalFrontend`
-// replaced: the byte-level key decoder the load gate (`Load`) still reads the raw terminal
-// with while it waits for the machine to go quiet, to notice Ctrl+C and Ctrl+D.
-object Live:
-  enum Key:
-    case Idle, Up, Down
+// What Fume says in its own voice — as distinct from a run's report, which is its blocks, and
+// is printed by Pyrocosm (`Fume.report`). Both are the same words wherever they are printed:
+// strong at a terminal, and with no styling at all for a log, a pipe or an agent.
+object Narration:
+  private def said(line: Text)(using Environment): Teletype =
+    if pyrocosm.Invoker.detect.terse then Teletype(line) else e"$Bold($line)"
 
-  final class Input(watch: pyrocosm.Attend.Watch):
-    val reply: Atomic[Optional[Text]] = Atomic.Ref.vacant[Text]
+  // Something said about the run, which is not what the run was asked for, and so is printed
+  // on standard error: progress and failures alike, which leaves standard output to the
+  // report. A failure is announced after its code's label, `↯/f.31.3 no test suites were
+  // found…`, as fulminate labels an error's message (see `FumeBolts`).
+  def announce(message: Text, code: Optional[fulminate.Bolt] = Unset)(using Stdio, Environment)
+  :   Unit =
 
-    @scala.caps.unsafe.untrackedCaptures
-    private var pending: Text = t""
+    Err.println(said(code.lay(message) { code => t"${code.label} $message" }))
 
-    @scala.caps.unsafe.untrackedCaptures
-    private var collecting: Boolean = false
-
-    def offer(byte: Int): Key =
-      if byte == 3 || byte == 4 then
-        watch.interrupt()
-        Key.Idle
-      else if byte == 27 then
-        collecting = true
-        pending = t""
-        Key.Idle
-      else if collecting then
-        if pending == t"[" && byte == 'A'.toInt then
-          collecting = false
-          Key.Up
-        else if pending == t"[" && byte == 'B'.toInt then
-          collecting = false
-          Key.Down
-        else if byte == 'R'.toInt then
-          reply() = pending
-          collecting = false
-          Key.Idle
-        else if pending.length > 15 then
-          collecting = false
-          Key.Idle
-        else
-          pending = t"$pending${byte.toChar}"
-          Key.Idle
-      else
-        Key.Idle
+  // What a command was asked for, where that is a sentence rather than a report: how many
+  // suites passed, or where the MCP server is. It is written as an announcement is, but on
+  // standard output, which is for what a command was asked for.
+  def conclude(message: Text)(using Stdio, Environment): Unit = Out.println(said(message))
