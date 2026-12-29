@@ -291,7 +291,7 @@ object fume extends Project:
     // `settings.buildVersion`.
     def buildVersion = Task.Input(settings.buildVersion(Task.env))
 
-    // The static files the dashboard serves (`res/fume/*.svg`, the invokers' icons), as
+    // The static files the dashboard draws (`res/fume/*.svg`, the invokers' icons), as
     // pyrocosm's build maps `res/web`: the directory is the classpath root, so `res/fume/x.svg`
     // is the resource `fume/x.svg`.
     def assets = Task.Sources(mill.api.BuildCtx.workspaceRoot / "res")

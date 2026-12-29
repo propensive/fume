@@ -246,11 +246,12 @@ object Dashboard:
     numerals(Phrases.tally(first, second)(), first, passed): (part: Text) =>
       numerals(part, second, failed)(plain)
 
-  // An agent or a protocol in a note: its icon, served by `Assets`, and its name, which is
-  // all the icon would say, so it has no description of its own.
+  // An agent or a protocol in a note: its icon, given as the SVG which draws it, for the
+  // page to draw inline, and its name, which is all the icon would say, so it has no
+  // description of its own.
   private def agent(invoker: Invoker, name: Text): List[Inline] =
-    invoker.icon.lay(Inline.text(name)): icon =>
-      List(Inline.Icon(Assets.location(icon), t""), Inline.Textual(t" $name"))
+    invoker.drawing.lay(Inline.text(name)): svg =>
+      List(Inline.Icon(svg, t""), Inline.Textual(t" $name"))
 
   // Served until `stop`, as every tool's web front-end is (`WebService`): the dashboard is
   // rebuilt a few times a second by the ticker, for as long as the front-end runs, exactly as
