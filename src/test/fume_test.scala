@@ -1200,7 +1200,7 @@ object Tests extends Suite(m"Fume tests"):
 
       // A failure as the board receives it: the details recorded for one failed test.
       def failed(details: TestEvent*): Doc.Document =
-        Doc.Document(Nil, Doc.Totals.zero, Nil, List((testA1, details.to(List))), Nil, false)
+        Doc.Document(Nil, Doc.Totals.zero, Nil, List((testA1, details)), Nil, false)
 
       val dissected: TestEvent.DetailDissection =
         TestEvent.DetailDissection
@@ -1251,7 +1251,7 @@ object Tests extends Suite(m"Fume tests"):
           ( List(Doc.SummaryRow(Doc.Status.Fail, placed, 1, 0L, 0L, 0L)),
             Doc.Totals(0, 1, 0, 0, List(Doc.Status.Fail)),
             Nil,
-            List((placed, details.to(List))),
+            List((placed, details)),
             Nil,
             false )
 
@@ -1475,7 +1475,7 @@ object Tests extends Suite(m"Fume tests"):
 
       def forecastOf(runs: RunRecord.Suite*): Forecasts.Forecast =
         val directory = forecastDirectory()
-        Forecasts.save(classpath, runs.to(List), directory)
+        Forecasts.save(classpath, runs, directory)
         Forecasts.load(classpath, directory)
 
       // A forecast of suites `a` and `b`, of 100 and 50 tests.
@@ -2085,7 +2085,7 @@ object Tests extends Suite(m"Fume tests"):
       . assert(_ == (4, List(t"nested"), 3, (t"Jacinta tests", t"json")))
 
       def admitted(terms: Text*): List[Text] =
-        tests.filter(Index.admits(_, terms.to(List))).map: test =>
+        tests.filter(Index.admits(_, terms)).map: test =>
           test.links.last.let(_.name).or(t"")
 
       // Two suites, one given its id and one whose id is only what its title derives: a test
@@ -2240,7 +2240,7 @@ object Tests extends Suite(m"Fume tests"):
              t"reach.Caller", t"reach.Absent")
 
       def runs(terms: Text*): List[Text] =
-        reached.entries(entries, terms.to(List)).map(_.skip(6))
+        reached.entries(entries, terms).map(_.skip(6))
 
       test(m"no terms, or settings alone, reach every suite"):
         (runs(), runs(t"--workers=1", t"--scale=2"))

@@ -1,7 +1,7 @@
 //| mill-version: 1.1.5
 //| mill-jvm-version: temurin:25
 //| mill-jvm-opts: ["-Xss16m", "-XX:NonProfiledCodeHeapSize=250m", "-XX:ReservedCodeCacheSize=500m"]
-//| mvnDeps: ["dev.propensive:crux-mill:0.1.1"]
+//| mvnDeps: ["dev.propensive:crux-mill:0.1.4"]
 
 package build
 
@@ -67,6 +67,15 @@ object settings:
         os.proc("git", "status", "--porcelain").call(cwd = root).out.text().trim.nonEmpty
       s"$nextVersion-${tree.take(12)}${if dirty then "-dirty" else ""}"
 
+  // The date a build of fume was released, written beside its version as
+  // `META-INF/pyrocosm/fume/date` (`fume about`): `FUME_RELEASE_DATE` when it is set, and
+  // otherwise the date of HEAD's commit, as `YYYY-MM-DD`, so that the same commit always builds
+  // the same jar.
+  def buildDate(env: Map[String, String]): String =
+    env.get("FUME_RELEASE_DATE").filter(_.nonEmpty).getOrElse:
+      val root = mill.api.BuildCtx.workspaceRoot
+      os.proc("git", "log", "-1", "--format=%cs").call(cwd = root).out.text().trim
+
   val scalaOptions = Seq(
     // The fork's opt-in behaviours, enabled by name, exactly as the Soundness build enables
     // them (fume compiles the same idioms from the same TASTy): every capture-checking
@@ -81,6 +90,7 @@ object settings:
     "-Zopaque-mutability",
     "-Zpure-iarrays",
     "-Zfrozen-pure",
+    "-Zgatherable-varargs",  // as Soundness's own build has it, and so every tool's does
     "-Zretains-bounds",
     "-Zretains-skolems",
     "-Zspreadable-varargs",
@@ -288,9 +298,10 @@ object fume extends Project:
   object client extends Component(relay, api), Publishing:
     def mvnDeps = Task(settings.soundnessDeps(deps.soundness(), deps.pyrocosm()))
 
-    // Fume's own version, as `fume about` and `fume --version` report it: see
-    // `settings.buildVersion`.
+    // Fume's own version, as `fume about` and `fume --version` report it, and the date it was
+    // released: see `settings.buildVersion` and `settings.buildDate`.
     def buildVersion = Task.Input(settings.buildVersion(Task.env))
+    def buildDate = Task.Input(settings.buildDate(Task.env))
 
     // The static files the dashboard draws (`res/fume/*.svg`, the invokers' icons), as
     // pyrocosm's build maps `res/web`: the directory is the classpath root, so `res/fume/x.svg`
@@ -302,8 +313,9 @@ object fume extends Project:
     def documentation = Task.Source(mill.api.BuildCtx.workspaceRoot / "doc" / "mcp.md")
 
     override def resources = Task:
-      val file = Task.dest / "META-INF" / "pyrocosm" / "fume" / "version"
-      os.write.over(file, buildVersion() + "\n", createFolders = true)
+      val directory = Task.dest / "META-INF" / "pyrocosm" / "fume"
+      os.write.over(directory / "version", buildVersion() + "\n", createFolders = true)
+      os.write.over(directory / "date", buildDate() + "\n", createFolders = true)
       os.copy.over(documentation().path, Task.dest / "fume" / "mcp.md", createFolders = true)
       super.resources() ++ assets() ++ Seq(PathRef(Task.dest))
 
