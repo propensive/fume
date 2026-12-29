@@ -448,15 +448,9 @@ private def dispatch()
 
     completeTerms(classpath, rest)
 
-    // An `execute` of its own, and not `ambient`: the flags read above as `Prospective`s are
-    // resolved inside it, which only `execute` itself allows. Its `Stdio` is sealed as
-    // `ambient` seals one, since it outlives the command it prints for; and as a value, which
-    // the given is then only another name for, so that a task which prints holds the sealed
-    // streams and not the invocation they were asked of.
-    execute:
-      val stdio: Stdio = scala.caps.unsafe.unsafeAssumePure(Tool.stdio)
-      given Stdio = stdio
-
+    // The flags read above as `Prospective`s are resolved in the body, which `ambient` allows
+    // as `execute` does.
+    ambient:
       // A program is run where it is: another machine has neither it nor what runs it.
       val machine: Optional[Machine] =
         if program.present then Unset
@@ -574,10 +568,6 @@ private def dispatch()
             if chosen.absent && suites.size < discovered.size
             then Render.announce
               ( t"the selection reaches ${suites.size} of ${discovered.size} suites" )
-
-            // The board's frontend drives the terminal through the invocation's console, a
-            // tracked capability sealed here for the run, as flame does for its commands.
-            given Console = scala.caps.unsafe.unsafeAssumePure(summon[Cli])
 
             // Ctrl+C at the client arrives here as a trapped SIGINT: the current suite's
             // event consumption stops, the partial report renders, and no further suite
@@ -1495,11 +1485,7 @@ private def dispatch()
 
       completeTerms(classpath, rest)
 
-      // As `run` does, for its `Prospective`s.
-      execute:
-        val stdio: Stdio = scala.caps.unsafe.unsafeAssumePure(Tool.stdio)
-        given Stdio = stdio
-
+      ambient:
         classpath match
           case _ if !unknown.nil =>
             Fume.misuse(t"fume list [options] [terms...]", unknown)
@@ -1646,11 +1632,7 @@ private def dispatch()
       val unknown: List[Text] = rest.strays(listenOptions)
       val surplus: Boolean = !rest.operands(valued).nil
 
-      // An `execute` of its own: the body traps the interrupt through the `Cli`, which
-      // `ambient` is given too, and separation checking refuses that.
-      execute:
-        val stdio: Stdio = scala.caps.unsafe.unsafeAssumePure(Tool.stdio)
-        given Stdio = stdio
+      ambient:
         import probates.cancelProbate
 
         val aborted: Atomic[Boolean] = Atomic(false)
@@ -1735,11 +1717,10 @@ private def dispatch()
 // Each command's body is given to `ambient`, which is where its `Stdio` is from: the
 // invocation's, plain where its output is not a terminal or `NO_COLOR` is set, and sealed as
 // the pure `Stdio` which `Out.println` and `Err.println` demand under capture checking. With it
-// come the invocation's `Console`, `Environment` and `WorkingDirectory`, sealed the same way.
-// `run` and `list` have an `execute` of their own, since they resolve flags inside it, and
-// `listen`, which traps an interrupt; each takes the same `Stdio` from `Tool.stdio`. What a
-// command was asked for is printed on standard output, and everything said about it —
-// progress, a failure, a command line not understood — on standard error.
+// come the invocation's `Console`, `Environment` and `WorkingDirectory`, sealed the same way,
+// and the invocation itself, so `run` and `list` resolve their flags in it and `listen` traps
+// an interrupt. What a command was asked for is printed on standard output, and everything
+// said about it — progress, a failure, a command line not understood — on standard error.
 
 // Reads `--classpath`, with its operand completing as a PATHNAME: `Discoverable` now receives
 // the partially-typed operand text (soundness#1859), so completion delegates to
@@ -1764,15 +1745,13 @@ private def classpathSetting()
   given wd: WorkingDirectory = () => workingDirectory
   val pathnames: Text is Discoverable = (operand, tab) => Pathname.complete(operand, tab)
 
-  // Read once for its completions, which `Tool#list` does not take, and then as the list.
-  Tool.settingValue(ui.Classpath, pathnames)
   val project: Tool.Project = Fume.project(workingDirectory)
 
   // Each entry, now absolute, has its `*` globs expanded (`Suites.expand`), so that flags,
   // environment variables and configuration values all accept e.g.
   // `out/*/test/assembly.dest/out.jar`. An entry ending `.jar` is a jar, anything else a
   // directory.
-  Fume.list(ui.Classpath).let: (listed: Tool.Sourced[List[Text]]) =>
+  Fume.list(ui.Classpath, pathnames).let: (listed: Tool.Sourced[List[Text]]) =>
     val expanded: List[Text] =
       project.paths(listed).bind[List[Text], Text, List[Text]]: (path: Path on Linux) =>
         Suites.expand(workingDirectory, path.encode)
