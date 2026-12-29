@@ -35,6 +35,7 @@ package fume
 import soundness.*
 
 import dysasymptotics.linearSize
+import pyrocosm.{Activity, Inline, Job, Jobs}
 
 // The daemon's record of test runs: every `run` invocation is entered in the journal when it
 // starts and moves to the completed list when it finishes. The journal lives in the DAEMON,
@@ -45,6 +46,12 @@ import dysasymptotics.linearSize
 // Every run is a `RunRecord`, persisted under the runs directory (`Runs`) as it changes: the
 // journal is a cache over that directory, loaded from it when the daemon first needs its
 // history, so a run survives the daemon that made it, and ids are stable across daemons.
+//
+// Every run in flight is also a job in the daemon's registry of jobs (`Jobs.shared`), under
+// the run's own id, from the moment it is entered here until it is completed: which is what
+// shows it on the swarm, and to every other tool, whether or not a board or a dashboard is
+// showing it, and what lets it be called off by its id. The registry holds no more of a run
+// than its name, who asked for it, how far it has got and how it ended; the record is here.
 //
 // Named `Journal`, not `Ledger`: `Ledger` is a Soundness type (fume's own `Model` keys its
 // entries with one), and a package-level `fume.Ledger` would shadow it throughout `fume`.
@@ -58,6 +65,13 @@ object Journal:
       case Failed   => RunRecord.failed
       case Aborted  => RunRecord.aborted
       case TimedOut => RunRecord.timedOut
+
+    // How the run's job ended, in the words every tool's jobs end in.
+    def job: Job.Outcome = this match
+      case Passed   => Job.Outcome.Succeeded
+      case Failed   => Job.Outcome.Failed
+      case Aborted  => Job.Outcome.Cancelled
+      case TimedOut => Job.Outcome.TimedOut
 
   // A run as the journal holds it: its record, and — for a run in flight — the suite it is
   // executing, which is the daemon's knowledge alone and not persisted.
@@ -110,7 +124,10 @@ object Journal:
     case _ =>
       Unset
 
-  // Enters a starting run, returning the id by which it is later amended and completed.
+  // Enters a starting run, returning the id by which it is later amended and completed, and
+  // begins its job. The id is `reserved`, where the run needed one before it began, as a run
+  // with a board does, whose gauge is its job's; `cancel` is what calls the run off, as an
+  // interrupt would, and is the job's hook for as long as the run is in flight.
   def start
     ( workspace: Text,
       client:    Text,
@@ -119,7 +136,9 @@ object Journal:
       selection: List[Text],
       scheduled: List[Text],
       machine:   Text,
-      platform:  Optional[Text] = Unset )
+      platform:  Optional[Text] = Unset,
+      reserved:  Optional[Text] = Unset )
+    ( cancel: () => Unit )
     ( using Environment )
   :   Text =
 
@@ -127,7 +146,7 @@ object Journal:
       Runs.locate()
       val started: Instant over Unix = now()
 
-      val id: Text = Runs.id(started)
+      val id: Text = reserved.or(Runs.id(started))
 
       val record: RunRecord =
         RunRecord
@@ -136,7 +155,24 @@ object Journal:
 
       active0 = Run(record, Unset) :: active0
       Runs.write(record)
+      Jobs.shared.begin(Inline.text(record.name), invoker, id = id)(cancel)
       record.id
+
+  // Whether a run is in flight.
+  def running(id: Text): Boolean = mutex(active0.exists(_.id == id))
+
+  // How far a run in flight has got, said of its job: the gauge its board shows, and beneath
+  // it the board's caption and the verdict so far.
+  def progress(id: Text, activity: Activity): Unit =
+    val state: List[Inline] =
+      if activity.state.nil then activity.title
+      else activity.title + List(Inline.Textual(t" · ")) + activity.state
+
+    Jobs.shared.progress(id, activity.status, state)
+
+  // Calls a run in flight off, by its job's hook: `false` for one which is not in flight in
+  // this daemon. The run is completed by whatever is carrying it out, when it notices.
+  def cancel(id: Text): Boolean = Jobs.shared.cancel(id)
 
   // Marks the suite a run is currently executing.
   def began(id: Text, suite: Text): Unit = mutex:
@@ -179,6 +215,7 @@ object Journal:
 
         active0 = active0.filter(_.id != id)
         Runs.write(record)
+        Jobs.shared.finish(id, outcome.job)
         // Typed first: the cons result's element type is otherwise still being inferred when
         // `keep` is resolved. The history may have been loaded from disk while this run was in
         // flight, and so hold its record already.

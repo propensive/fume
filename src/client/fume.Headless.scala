@@ -47,9 +47,6 @@ import threads.platformThreads
 // at once with the run's id, and `cancel` aborts it as Ctrl+C would. Modelled on the worker's
 // run for another machine, which is the same thing with a controller watching.
 object Headless:
-  private val aborts: scala.collection.concurrent.TrieMap[Text, Atomic[Boolean]] =
-    scala.collection.concurrent.TrieMap()
-
   // Starts the run, or `Unset` when the classpath has no suites. The suites are those the
   // terms reach, as for a run from a shell, so the run record lists what actually runs.
   def launch(classpath: LocalClasspath, written: List[Text], workspace: Text): Optional[Text] =
@@ -59,12 +56,12 @@ object Headless:
     if suites.nil then Unset else
       val aborted: Atomic[Boolean] = Atomic(false)
 
+      // The run's job is called off by the same flag an interrupt would set.
       val id: Text =
         Journal.start
           ( workspace, t"mcp", RunRecord.mcp, classpath.entries.map(entryPath), written, suites,
             Machine.Identity.local.hostname )
-
-      aborts(id) = aborted
+          ( () => aborted() = true )
 
       // On a thread of its own, supervised there: the request that launched it has returned.
       val runnable: Runnable = new Runnable:
@@ -75,13 +72,9 @@ object Headless:
       thread.start()
       id
 
-  // Aborts a run launched here; `false` for one that was not, or has finished.
-  def cancel(id: Text): Boolean =
-    val found: Optional[Atomic[Boolean]] = aborts.getOrElse(id, Unset)
-
-    found.lay(false): aborted =>
-      aborted() = true
-      true
+  // Aborts a run in flight in this daemon, by its job; `false` for one which is not, or has
+  // finished.
+  def cancel(id: Text): Boolean = Journal.cancel(id)
 
   private def entryPath(entry: Classpath.Entry): Text = entry match
     case Classpath.Entry.Jar(path)       => path
@@ -99,6 +92,12 @@ object Headless:
 
     val model = Model()
     Server.open(id, model)
+
+    // The run's job is told how far the run has got, for as long as the run is in flight.
+    async:
+      while Journal.running(id) do
+        Journal.progress(id, Blocks.progress(model.state()))
+        snooze(0.5*Second)
 
     val loader: Classloader = classpath.classloader(Classloader.Delegation.Preferential)
     val shared: Optional[Classloader] = if EventStream.reentrant(loader) then loader else Unset
@@ -176,4 +175,3 @@ object Headless:
       Journal.finish(id, Journal.Outcome.Aborted, Unset)
     finally
       Server.close(id)
-      aborts.remove(id)

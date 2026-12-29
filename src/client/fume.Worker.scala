@@ -153,10 +153,13 @@ object Worker:
 
     maxLoad.let: text => safely(text.as[Double]).let(settle(_, aborted))
 
+    // The run is a job of this daemon's for as long as it lasts, so that it is seen on this
+    // machine, where nothing shows it, and may be called off here as its controller may.
     val journalId: Text =
       Journal.start
         ( t"", session.peer.identity.hostname, RunRecord.remote, jars.map(_.path), arguments, suites,
           session.peer.identity.hostname )
+        ( () => aborted() = true )
 
     val numbers: Map[Text, Int] =
       suites.indexed.map { (suite, ordinal) => suite -> (ordinal.n0 + 1) }.to[Map]

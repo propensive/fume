@@ -259,6 +259,7 @@ object Tests extends Suite(m"Fume tests"):
     def start(scheduled: List[Text], selection: List[Text] = Nil): Text =
       Journal.start
         ( t"/work/project", t"1", RunRecord.human, List(t"out.jar"), selection, scheduled, t"here" )
+        ( () => () )
 
     test(m"a started run is entered in the active ledger"):
       val id = start(List(t"a.Tests"), List(t"kind:bench"))
@@ -274,6 +275,88 @@ object Tests extends Suite(m"Fume tests"):
         Journal.completed.seek(_.id == id).let(_.record.outcome) )
 
     . assert(_ == (false, t"passed"))
+
+    // A run is a job of the daemon's registry from its start to its end, under its own id.
+    test(m"a run in flight is a running job, named as the run is and asked for by its invoker"):
+      val id = start(List(t"j.Tests"))
+
+      val job: Optional[(Boolean, Text, Text)] =
+        pyrocosm.Jobs.shared(id).let: job => (job.running, Inline.plain(job.title), job.invoker)
+
+      Journal.finish(id, Journal.Outcome.Passed, Unset)
+      job
+
+    . assert(_ == (true, t"project", t"human"))
+
+    test(m"a finished run's job has ended as the run did"):
+      def ended(outcome: Journal.Outcome): Optional[Text] =
+        val id = start(List(t"k.Tests"))
+        Journal.finish(id, outcome, Unset)
+        pyrocosm.Jobs.shared(id).let(_.outcome).let(_.word)
+
+      List
+        ( ended(Journal.Outcome.Passed), ended(Journal.Outcome.Failed),
+          ended(Journal.Outcome.Aborted), ended(Journal.Outcome.TimedOut) )
+
+    . assert(_ == List(t"succeeded", t"failed", t"cancelled", t"timed-out"))
+
+    test(m"a run in flight is called off by its job, and a finished one is not"):
+      val called: Atomic[Int] = Atomic(0)
+
+      val id: Text =
+        Journal.start
+          ( t"/work/project", t"1", RunRecord.human, List(t"out.jar"), Nil, List(t"l.Tests"),
+            t"here" )
+          ( () => called() = called() + 1 )
+
+      val during: Boolean = Journal.cancel(id)
+      Journal.finish(id, Journal.Outcome.Aborted, Unset)
+      (during, Journal.cancel(id), called())
+
+    . assert(_ == (true, false, 1))
+
+    test(m"a run's progress is its job's, with the caption and the verdict as its state"):
+      val id = start(List(t"m.Tests"))
+
+      val activity: pyrocosm.Activity =
+        pyrocosm.Activity
+          ( t"progress", Inline.text(t"3/4"), pyrocosm.Status.Fraction(0.75),
+            state = List(Inline.Textual(t"green so far")) )
+
+      Journal.progress(id, activity)
+
+      val job: Optional[(pyrocosm.Status, Text)] =
+        pyrocosm.Jobs.shared(id).let: job => (job.status, Inline.plain(job.state))
+
+      Journal.finish(id, Journal.Outcome.Passed, Unset)
+      job
+
+    . assert(_ == (pyrocosm.Status.Fraction(0.75), t"3/4 · green so far"))
+
+    test(m"a run given a reserved id is entered under it"):
+      val reserved: Text = Runs.id(now())
+
+      val id: Text =
+        Journal.start
+          ( t"/work/project", t"1", RunRecord.human, List(t"out.jar"), Nil, List(t"n.Tests"),
+            t"here", reserved = reserved )
+          ( () => () )
+
+      Journal.finish(id, Journal.Outcome.Passed, Unset)
+      (id == reserved, Runs.read(reserved).let(_.id) == reserved)
+
+    . assert(_ == (true, true))
+
+    // The gauge of a board whose run is a job has the job's id, so the run is shown once.
+    test(m"a display's gauge has its board's job's id, and `progress` where it has none"):
+      def gauge(board: Optional[pyrocosm.Board]): Optional[Text] =
+        val display = fume.Display(Model(), t"A", Unset, board)
+        display.refresh(force = true)
+        display.activity.let(_.id)
+
+      (gauge(pyrocosm.Board(t"A", job = t"run-1")), gauge(Unset))
+
+    . assert(_ == (t"run-1", t"progress"))
 
     test(m"each suite's verdict is recorded against its run"):
       val id = start(List(t"c.Tests", t"d.Tests"))

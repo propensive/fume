@@ -604,7 +604,17 @@ private def dispatch()
 
             // The run's name, as its record will have it: the invocation's directory.
             val title: Text = RunRecord.name(workspace, t"${suites.size} suites")
-            val shown: Boolean = !legacyFork && Boards.board(title, manner).present
+
+            // The run's id, which its journal entry, its directory and its job will all have:
+            // reserved here, before the run is entered in the journal, since the board's gauge
+            // is the job's and must have its id (`Boards.board`), or the run would be shown
+            // twice wherever the daemon's jobs are shown beside a board's own progress.
+            val runId: Text = Runs.id(now())
+
+            val terminal: Optional[pyrocosm.Board] =
+              if legacyFork then Unset else Boards.board(title, manner, runId)
+
+            val shown: Boolean = terminal.present
 
             // The run's progress, forecast from the last run of this classpath where it can
             // be: the board's status line, ticking as the suites go by.
@@ -629,7 +639,8 @@ private def dispatch()
             val progress: Progress = Progress(suites, forecast, declared)
 
             val display: Optional[Display] =
-              if (shown || Server.serving) && !legacyFork then Display(model, title, progress)
+              if (shown || Server.serving) && !legacyFork
+              then Display(model, title, progress, terminal.or(pyrocosm.Board(title, job = runId)))
               else Unset
 
             // The board this terminal shows, which is the display's where there is a screen
@@ -824,7 +835,8 @@ private def dispatch()
             // The run is entered in the daemon's journal for its whole duration, its wait for
             // the load included: it moves to the completed list at the end, whichever way it
             // ends — and persisted in the runs directory from this moment, with each suite's
-            // frames beside it.
+            // frames beside it. It is a job of the daemon's from the same moment to the same
+            // end, called off as an interrupt at this terminal would call it off.
             val journalId: Text =
               Journal.start
                 ( workspace,
@@ -834,7 +846,9 @@ private def dispatch()
                   args,
                   suites,
                   machine.let(_.name).or(Machine.Identity.local.hostname),
-                  program.let(_.platform) )
+                  program.let(_.platform),
+                  runId )
+                ( () => watch.interrupt() )
 
             Runs.prune(retention)
             Server.open(journalId, model)
@@ -858,6 +872,14 @@ private def dispatch()
                   snooze(0.1*Second)
 
               ()
+
+            // The run's job is told how far the run has got, twice a second, for as long as the
+            // run is in the journal: which is what a machine with no board and no dashboard
+            // open says of the run, on the swarm.
+            async:
+              while Journal.running(journalId) do
+                Journal.progress(journalId, Blocks.progress(model.state(), progress))
+                snooze(0.5*Second)
 
             // The run's work, behind the board where this terminal shows one
             // (`Boards.showing`): the board opens a moment into the work, so a run that
@@ -1253,7 +1275,7 @@ private def dispatch()
             // The streaming decision is made ONCE per classpath: by the listing pass when it
             // ran, otherwise by the first suite of the run. Whichever way, the event suites'
             // report renders first and the tail runs legacy.
-            val result: (Int, Int, Optional[Doc.Totals]) =
+            def carried(): (Int, Int, Optional[Doc.Totals]) =
               if machine.present then
                 val (failures, ran, _) =
                   gated(machine.let(remoteRun(_)).or((0, 0, Nil: List[Text])))
@@ -1378,6 +1400,15 @@ private def dispatch()
                   if rest.nil then (failures, ran) else legacyRun(rest, failures, ran)
 
                 (failures2, ran2, totals)
+
+            // A run which throws is ended as it is thrown: left in the journal, it would be a
+            // run in flight, and a job running, for as long as the daemon lived.
+            val result: (Int, Int, Optional[Doc.Totals]) =
+              try carried() catch case error: Throwable =>
+                settled() = true
+                Journal.finish(journalId, Journal.Outcome.Aborted, Unset)
+                Server.close(journalId)
+                throw error
 
             val (failures, ran, totals) = result
             settled() = true
