@@ -28,7 +28,7 @@ fume run -c out.jar --coverage my.Class # record which tests reach that class's 
 fume run -c out.jar --machine laptop    # run the selection on another machine's fume
 fume run --program suites.js            # run a program's suites, where there is no JVM
 fume listen                             # accept runs sent from other machines until Ctrl+C
-fume swarm invite                       # admit another machine to this one's swarm
+fume hub invite                         # admit another machine to this one's swarm
 fume install                            # install tab-completions and the manpage
 fume about                              # fume's version, and the daemon serving it
 fume --version                          # the version alone
@@ -414,8 +414,8 @@ locally. Tests that read fixture files by path will not find them on the worker 
 version.
 
 The machines a run can go to are those of the *swarm*, which every Pyrocosm tool's daemon is a
-node of: `fume swarm` lists them. Two machines are paired once, for every Pyrocosm tool, by an
-invitation — `fume swarm invite` on the worker prints one word, and `fume swarm join <word>
+node of: `fume hub` lists them. Two machines are paired once, for every Pyrocosm tool, by an
+invitation — `fume hub invite` on the worker prints one word, and `fume hub join <word>
 laptop` on the controller records that machine as `laptop`, with its certificate fingerprint
 and the token it granted. From then on `--machine laptop` finds the worker by what its node
 advertises — its addresses, the port its listener is on, its identity — and tab-completion of
@@ -433,7 +433,7 @@ tel 1.0
 machine linux-box
   host      build.example.org
   port      8091
-  identity  sha256:3f9a…                     # from `fume swarm identity` on that machine
+  identity  sha256:3f9a…                     # from `fume hub identity` on that machine
   token     ~/.config/pyrocosm/tokens/linux-box   # a file holding the worker's token
   capability linux x86-64 quiet
 ```

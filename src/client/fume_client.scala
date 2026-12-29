@@ -465,7 +465,7 @@ private def dispatch()
               FumeBolts(FumeBolts.noMachine) )
 
           Narration.announce
-            ( t"  `fume swarm join <invitation> ${where.or(t"")}` admits this one to it" )
+            ( t"  `fume hub join <invitation> ${where.or(t"")}` admits this one to it" )
 
           Tool.NoMachine
 
@@ -1254,7 +1254,7 @@ private def dispatch()
                   reason match
                     case Peer.Error.Reason.NoToken(_) =>
                       Narration.announce:
-                        t"  this machine holds no token for ${machine.name}; `fume swarm join` it"
+                        t"  this machine holds no token for ${machine.name}; `fume hub join` it"
 
                     case _ => ()
 
@@ -1642,7 +1642,7 @@ private def dispatch()
     // `fume listen [--listen-port]` — accept runs from controllers on other machines until
     // Ctrl+C, as the daemon does for as long as it lives when a config says `listen`. The
     // listener is advertised on the swarm, so a machine which has joined this one finds it by
-    // name; `fume swarm invite` is how it joins.
+    // name; `fume hub invite` is how it joins.
     case ui.Listen() :: rest =>
       // The listener's port, and the reader of everything else it declares, whose flags are
       // read here, while the command line is there to read. A port which is not one is
@@ -1672,7 +1672,7 @@ private def dispatch()
             Narration.announce(t"listening for fume controllers on port $number (Ctrl+C to stop)")
 
             Narration.announce:
-              t"`fume swarm invite` here admits another machine, which then runs with --machine"
+              t"`fume hub invite` here admits another machine, which then runs with --machine"
 
             Runs.locate()
 
@@ -1798,7 +1798,7 @@ private object Executor:
   // for runs, and then each declared in a `machine` block whose name the swarm did not offer.
   //
   // A machine on the swarm is reached by what its node advertises — its addresses, nearest
-  // first, its `listen` port and its identity — and by the token a `fume swarm join` recorded
+  // first, its `listen` port and its identity — and by the token a `fume hub join` recorded
   // for it, under the name it was joined as. A machine which joined THIS one instead
   // advertises itself too, under its hostname, but granted this one no token, which the run
   // reports when it is chosen. A declaration of the same identity lends its name and token to

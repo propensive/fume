@@ -216,7 +216,7 @@ otherwise.
 - **5.4 Remote execution.** *Landed (first cut):* `--machine <name>` sends the selection to a
   fume daemon listening on another machine (`fume listen`, or `listen` in its config), over
   TLS with the worker's self-signed certificate pinned by fingerprint and a shared token. The
-  machine is one of the swarm's — found by what its node advertises, and named as `fume swarm
+  machine is one of the swarm's — found by what its node advertises, and named as `fume hub
   join` recorded it — or, failing that, one declared by hand in a `machine` block. The
   classpath is shipped content-addressed (a directory bundled into a jar first) to the
   worker's blob store under `$XDG_CACHE_HOME/pyrocosm/blobs`, so only entries it lacks
