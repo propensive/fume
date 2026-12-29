@@ -51,8 +51,8 @@ import pyrocosm.{McpService, Tool}
 //
 // No tool takes an optional parameter: synesthesia lists every parameter as required, so a
 // tool with a sensible default is a tool of its own (`runs` and `runsIn`), and `last` names
-// the newest run wherever a run id is taken. Every answer is a JSON value of an `Api` type,
-// whose schema `fume://schema` serves.
+// the newest run wherever a run id is taken, as a run's name names it. Every answer is a JSON
+// value of an `Api` type, whose schema `fume://schema` serves.
 //
 // It is made from the server every Pyrocosm tool's is (`pyrocosm.McpServer`), which gives it its
 // session, its version, its documentation, and the four tools every daemon answers: `daemon`,
@@ -91,7 +91,8 @@ object McpServer extends pyrocosm.McpServer(t"fume"):
     def tests(classpath: Text, terms: Text): List[Api.IndexedTest]
     def latest: Optional[Api.RunDetail]
     def launch(classpath: Text, terms: Text): Api.RunSummary
-    // The id of the run a word names, `last` being the newest; any other word is itself.
+    // The id of the run a word names, `last` being the newest, and a run's name its own; any
+    // other word is itself.
     def resolve(id: Text): Text
 
   @volatile
@@ -115,40 +116,45 @@ object McpServer extends pyrocosm.McpServer(t"fume"):
   @tool
   @about
     ( "One run in detail: its classpath, selection, each suite's totals, and whether results are " +
-      "available; `id` may be `last`" )
+      "available; `id` may be a run's name, or `last`" )
   def run(id: Text): Api.RunDetail = answering.run(id)
 
   @tool
   @about
     ( "Every test of a run with its status, and its measurements for a benchmark, stress test or " +
-      "profile; `run` may be `last`" )
+      "profile; `run` may be a run's name, or `last`" )
   def results(run: Text): List[Api.TestResult] = answering.results(run)
 
   @tool
-  @about("The tests of one suite of a run, by the suite's class name; `run` may be `last`")
+  @about
+    ( "The tests of one suite of a run, by the suite's class name; `run` may be a run's name, " +
+      "or `last`" )
   def suiteResults(run: Text, suite: Text): List[Api.TestResult] =
     answering.suiteResults(run, suite)
 
   @tool
   @about
     ( "The failing tests of a run with their diagnostics — message, stack trace, captured " +
-      "values, expected and found — and any error that ended a suite; `run` may be `last`" )
+      "values, expected and found — and any error that ended a suite; `run` may be a run's " +
+      "name, or `last`" )
   def failures(run: Text): Api.Failures = answering.failures(run)
 
   @tool
-  @about("One test of a run by its 6-hex id, moniker, or slash-joined path; `run` may be `last`")
+  @about
+    ( "One test of a run by its 6-hex id, moniker, or slash-joined path; `run` may be a run's " +
+      "name, or `last`" )
   def test(run: Text, test: Text): List[Api.TestResult] = answering.test(run, test)
 
   @tool
   @about
-    ( "The benchmarks, stress tests and profiles of a run with their records; `run` may be " +
-      "`last`" )
+    ( "The benchmarks, stress tests and profiles of a run with their records; `run` may be a " +
+      "run's name, or `last`" )
   def benchmarks(run: Text): List[Api.TestResult] = answering.benchmarks(run)
 
   @tool
   @about
-    ( "What a suite of a run printed outside its report, on stdout and stderr; `run` may be " +
-      "`last`" )
+    ( "What a suite of a run printed outside its report, on stdout and stderr; `run` may be a " +
+      "run's name, or `last`" )
   def captured(run: Text, suite: Text): Text = answering.captured(run, suite)
 
   @tool

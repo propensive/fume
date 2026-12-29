@@ -58,6 +58,11 @@ object Api:
       t"not stream), `incompatible` (the suites' event schema differs from this fume's), or " +
       t"`none`"
 
+  private[fume] val nameMemo: Text =
+    t"the animal the run is called, which names it wherever its id does; nothing else the " +
+      t"machine's tools list is called the same while the run is among the newest 40, and an " +
+      t"older run keeps what it was called; absent for a run from before runs had names"
+
   private[fume] val statusMemo: Text =
     t"the test's collective status: `pass`, `fail`, `throws`, `check-throws`, " +
       t"`aspire-pass`, `aspire-fail`, `mixed` (its cells disagree), or `bench`, `stress`, " +
@@ -99,6 +104,8 @@ object Api:
   case class RunSummary
     ( @memo(t"the run's id, stable across daemon restarts; `last` names the newest run in any tool")
       id: Text,
+      @memo(Api.nameMemo)
+      name: Optional[Text],
       @memo(t"the working directory `fume` was invoked from")
       workspace: Text,
       @memo(t"who launched the run: `human`, `claude`, `codex`, `github-actions`, `remote`, `mcp`")

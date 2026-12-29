@@ -34,7 +34,7 @@ daemon.
 
 No tool takes an optional parameter: every parameter listed is required, and a tool with a
 sensible default is a tool of its own (synesthesia cannot yet decode an absent parameter:
-[propensive/soundness#2187](https://github.com/propensive/soundness/issues/2187)). Wherever a run id is taken, `last` names the newest run.
+[propensive/soundness#2187](https://github.com/propensive/soundness/issues/2187)). Wherever a run id is taken, `last` names the newest run, and a run's name (the `name` of its `RunSummary`) names it as its id does.
 A tool that cannot answer — an unknown run or suite — fails with a message saying why, after
 its bolt code: `↯/f.29.1.2 no run is known as …`.
 
@@ -53,7 +53,7 @@ its bolt code: `↯/f.29.1.2 no run is known as …`.
 | `suites` | `classpath` | `IndexedSuite[]`: the suites a classpath declares, from its index, running nothing |
 | `tests` | `classpath`, `terms` | `IndexedTest[]`: the tests a classpath declares, narrowed by space-separated selection terms as `fume list` takes them |
 | `launch` | `classpath`, `terms` | `RunSummary`: starts a run of the classpath's suites, narrowed by space-separated selection terms as `fume run` takes them, and answers at once; `run`, `results` and `failures` follow it as it goes |
-| `cancel` | `id` | `true` if the run, or any other job of the daemon's, was in flight here, and is now called off, as Ctrl+C would call it off; `id` may be `last` |
+| `cancel` | `id` | `true` if the run, or any other job of the daemon's, was in flight here, and is now called off, as Ctrl+C would call it off; `id` may be a run's name, or `last` |
 | `daemon` | | `PyrocosmDaemon`: the daemon's version, its pid, its machine and the services it is running, as every Pyrocosm tool's daemon answers |
 | `jobs` | | `Job[]`: the jobs the daemon is carrying out and has lately carried out, newest first; every run in flight is one, under the run's id |
 | `job` | `id` | `Job[]`: the job of that id, or none |
@@ -109,6 +109,13 @@ and four hex digits of entropy, `20261007-143512-3f9a`, so ids sort by time and 
 across daemons. The `retention` setting (200 by default) is how many runs are kept. Results are
 replayed from the frames when asked for, through the same model a live run folds into; a run in
 flight is answered from its live model.
+
+A run is also called by a name, an animal (`otter`), which Pyrocosm issues it as it begins and
+its record keeps. Nothing else the machine's tools list — a session of Flame, a run of Flare, a
+build of Fury — is called the same while the run is in flight or among the newest 40 fume
+lists; an older run keeps its name as what it was called, which may by then be something
+else's, and a run deleted from the directory has none. A run from before runs had names is
+known by its id alone.
 
 ## Schema
 
@@ -309,6 +316,11 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
               "description": "how many suites the run scheduled",
               "optional": false,
               "type": "integer"
+            },
+            "name": {
+              "description": "the animal the run is called, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 40, and an older run keeps what it was called; absent for a run from before runs had names",
+              "optional": true,
+              "type": "string"
             },
             "workspace": {
               "description": "the working directory `fume` was invoked from",
@@ -1005,6 +1017,11 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
               "optional": false,
               "type": "integer"
             },
+            "name": {
+              "description": "the animal the run is called, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 40, and an older run keeps what it was called; absent for a run from before runs had names",
+              "optional": true,
+              "type": "string"
+            },
             "workspace": {
               "description": "the working directory `fume` was invoked from",
               "optional": false,
@@ -1404,6 +1421,11 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
                     "description": "how many suites the run scheduled",
                     "optional": false,
                     "type": "integer"
+                  },
+                  "name": {
+                    "description": "the animal the run is called, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 40, and an older run keeps what it was called; absent for a run from before runs had names",
+                    "optional": true,
+                    "type": "string"
                   },
                   "workspace": {
                     "description": "the working directory `fume` was invoked from",
@@ -2114,6 +2136,11 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
           "description": "how many suites the run scheduled",
           "optional": false,
           "type": "integer"
+        },
+        "name": {
+          "description": "the animal the run is called, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 40, and an older run keeps what it was called; absent for a run from before runs had names",
+          "optional": true,
+          "type": "string"
         },
         "workspace": {
           "description": "the working directory `fume` was invoked from",

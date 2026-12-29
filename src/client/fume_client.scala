@@ -848,7 +848,7 @@ private def dispatch()
                   runId )
                 ( () => watch.interrupt() )
 
-            Runs.prune(retention)
+            Journal.prune(retention)
             Server.open(journalId, model)
             display.let: display => Server.attach(journalId, display)
 
@@ -1435,8 +1435,11 @@ private def dispatch()
             // `0 of 0 suites passed` would read like a clean run; nothing ran at all. This
             // is the shape of an abort — Ctrl+C at the load gate, or before the first suite
             // began — and of a selection that admitted no suite.
-            Narration.conclude:
+            // The line opens with the run's name, by which it is asked after from here on.
+            val tally: Text =
               if ran == 0 then t"no tests were run" else t"${ran - failures} of $ran suites passed"
+
+            Narration.conclude(Journal.name(journalId).lay(tally) { name => t"$name: $tally" })
 
             // Last, so that it is the line a CI log ends on.
             if timedOut()

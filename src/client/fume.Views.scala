@@ -50,7 +50,7 @@ object Views:
     val record: RunRecord = run.record
 
     Api.RunSummary
-      ( record.id, record.workspace, record.invoker, record.machine, record.started,
+      ( record.id, record.name, record.workspace, record.invoker, record.machine, record.started,
         record.finished, record.outcome, record.duration.let(millis), record.selection,
         record.scheduled.size, record.totals.let(totals) )
 

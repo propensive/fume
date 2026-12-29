@@ -279,14 +279,16 @@ object Tests extends Suite(m"Fume tests"):
     // A run is a job of the daemon's registry from its start to its end, under its own id.
     test(m"a run in flight is a running job, named as the run is and asked for by its invoker"):
       val id = start(List(t"j.Tests"))
+      val name: Text = Journal.name(id).or(t"")
 
-      val job: Optional[(Boolean, Text, Text)] =
-        pyrocosm.Jobs.shared(id).let: job => (job.running, Inline.plain(job.title), job.invoker)
+      val job: Optional[(Boolean, Boolean, Text)] =
+        pyrocosm.Jobs.shared(id).let: job =>
+          (job.running, Inline.plain(job.title) == t"$name · project", job.invoker)
 
       Journal.finish(id, Journal.Outcome.Passed, Unset)
-      job
+      (name != t"", job)
 
-    . assert(_ == (true, t"project", t"human"))
+    . assert(_ == (true, (true, true, t"human")))
 
     test(m"a finished run's job has ended as the run did"):
       def ended(outcome: Journal.Outcome): Optional[Text] =
@@ -396,15 +398,15 @@ object Tests extends Suite(m"Fume tests"):
 
     . assert(_ == (true, t"/work/project", t"passed", List(t"f.Tests")))
 
-    test(m"a run is named by its directory, whichever suite it is running or ran last"):
+    test(m"a run is titled by its directory, whichever suite it is running or ran last"):
       val id = start(List(t"h.Tests", t"i.Tests"))
-      val before = Journal.active.seek(_.id == id).let(_.record.name)
+      val before = Journal.active.seek(_.id == id).let(_.record.title)
       Journal.began(id, t"h.Tests")
-      val during = Journal.active.seek(_.id == id).let(_.record.name)
+      val during = Journal.active.seek(_.id == id).let(_.record.title)
       Journal.record(id, t"h.Tests", true, Unset, at(0L), Unset, false)
       Journal.record(id, t"i.Tests", true, Unset, at(0L), Unset, false)
       Journal.finish(id, Journal.Outcome.Passed, Unset)
-      (before, during, Journal.completed.seek(_.id == id).let(_.record.name))
+      (before, during, Journal.completed.seek(_.id == id).let(_.record.title))
 
     . assert(_ == (t"project", t"project", t"project"))
 
@@ -2790,6 +2792,189 @@ object Tests extends Suite(m"Fume tests"):
           (result.isError.as[Boolean], text.let(_.starts(t"↯/f.29.1.2 no run is known")))
 
       . assert(_ == (true, true))
+
+      // A run's name names it wherever its id does.
+      test(m"the server answers `run` for a run's name, and with it"):
+        val id: Text = start(List(t"n.Tests"))
+        Journal.finish(id, Journal.Outcome.Passed, Unset)
+        val name: Text = Journal.name(id).or(t"")
+
+        dynamically[Json]:
+          val call: Text = t"""{"name":"run","arguments":{"id":"$name"}}"""
+          val result: Json = rpc(t"tools/call", call).result
+          val summary: Json = result.structuredContent.result.summary
+          (name != t"", summary.id.as[Text] == id, summary.name.as[Text] == name)
+
+      . assert(_ == (true, true, true))
+
+    suite(m"Names"):
+      def record(id: Text, name: Optional[Text]): RunRecord =
+        RunRecord
+          ( id, t"0.8.0", t"/work/project", t"human", t"123", t"laptop", at(1_700_000_000_000L),
+            at(1_700_000_005_000L), t"passed", List(t"/out/a.jar"), Nil, Nil, Nil, Unset, Unset,
+            name )
+
+      val words: List[Text] = List(t"ant", t"bee", t"cat", t"dog", t"eel")
+
+      // Another process which is alive, to hold a name as another tool's daemon would.
+      val other: Long =
+        val parent: java.util.Optional[java.lang.ProcessHandle] =
+          java.lang.ProcessHandle.current.nn.parent.nn
+
+        if parent.isPresent then parent.get.nn.pid else java.lang.ProcessHandle.current.nn.pid
+
+      val alone: Boolean = other == java.lang.ProcessHandle.current.nn.pid
+      val moment: Long = java.lang.System.currentTimeMillis
+
+      test(m"a run is issued a name as it begins, which its record keeps and fume holds"):
+        val id: Text = start(List(t"k.Tests"))
+        val name: Optional[Text] = Journal.name(id)
+        val kept: Optional[Text] = Runs.read(id).let(_.name)
+
+        val holder: Optional[Text] =
+          pyrocosm.Names.shared.held.seek { entry => name.lay(false)(_ == entry.name) }.let(_.tool)
+
+        Journal.finish(id, Journal.Outcome.Passed, Unset)
+        (name.present, kept == name, holder, Journal.name(id) == name)
+
+      . assert(_ == (true, true, t"fume", true))
+
+      test(m"no two runs are issued one name"):
+        val ids: List[Text] = List(start(List(t"l.Tests")), start(List(t"l.Tests")))
+        val names: List[Optional[Text]] = ids.map(Journal.name(_))
+        ids.each(Journal.finish(_, Journal.Outcome.Passed, Unset))
+        (names.all(_.present), names.distinct.size)
+
+      . assert(_ == (true, 2))
+
+      test(m"a run is found by its name, as by its id"):
+        val id: Text = start(List(t"m.Tests"))
+        val name: Text = Journal.name(id).or(t"")
+        val during: Optional[Text] = Journal.find(name).let(_.id)
+        Journal.finish(id, Journal.Outcome.Passed, Unset)
+        (during == id, Journal.find(name).let(_.id) == id, Journal.find(id).let(_.name) == name)
+
+      . assert(_ == (true, true, true))
+
+      test(m"only the newest runs listed hold their names, and an older one keeps its as it was"):
+        val first: Text = start(List(t"o.Tests"))
+        val name: Optional[Text] = Journal.name(first)
+        Journal.finish(first, Journal.Outcome.Passed, Unset)
+
+        var count: Int = 0
+
+        while count < Journal.named do
+          Journal.finish(start(List(t"o.Tests")), Journal.Outcome.Passed, Unset)
+          count += 1
+
+        val run: Optional[Journal.Run] = Journal.completed.seek(_.id == first)
+        def named(entry: pyrocosm.Names.Entry): Boolean = name.lay(false)(_ == entry.name)
+        val free: Boolean = !pyrocosm.Names.shared.held.exists(named(_))
+
+        ( run.let(_.held), run.let(_.record.name) == name, free,
+          Journal.completed.count(_.held) <= Journal.named )
+
+      . assert(_ == (false, true, true, true))
+
+      test(m"a record written before runs had names is read, and has none"):
+        val written: Text = RunRecord.write(record(t"20231114-222100-abcd", Unset))
+        val lines: List[Text] = written.cut(t"\n")
+        (lines.exists(_.starts(t"name")), RunRecord.read(written).let(_.name))
+
+      . assert(_ == (false, Unset))
+
+      test(m"a record keeps its run's name"):
+        val written: Text = RunRecord.write(record(t"20231114-222101-abcd", t"otter"))
+        RunRecord.read(written).let(_.name)
+
+      . assert(_ == t"otter")
+
+      test(m"a run with a name is called it in the list, and says where it is from beneath"):
+        val named: RunRecord = record(t"20231114-222102-abcd", t"otter")
+        val plain: RunRecord = record(t"20231114-222103-abcd", Unset)
+
+        def faint(title: List[Inline]): Boolean = title.exists:
+          case Inline.Toned(pyrocosm.Tone.Muted, _) => true
+          case _                                    => false
+
+        def note(record: RunRecord): Text =
+          Inline.plain(fume.Dashboard.note(record, t"just now", t"laptop"))
+
+        ( Inline.plain(fume.Dashboard.title(named)), faint(fume.Dashboard.title(named)),
+          Inline.plain(fume.Dashboard.title(named, false)),
+          faint(fume.Dashboard.title(named, false)), note(named).starts(t"project · just now"),
+          Inline.plain(fume.Dashboard.title(plain)).ends(t"project"),
+          note(plain).starts(t"just now") )
+
+      . assert: result =>
+          result(0).ends(t" otter") && !result(1) && result(2).ends(t" otter") && result(3) &&
+            result(4) && result(5) && result(6)
+
+      test(m"a run is titled by its name and where it is from, as its job is"):
+        ( record(t"20231114-222104-abcd", t"otter").label,
+          record(t"20231114-222104-abcd", Unset).label,
+          record(t"20231114-222104-abcd", t"otter").copy(workspace = t"").label,
+          record(t"20231114-222104-abcd", Unset).copy(workspace = t"").label )
+
+      . assert(_ == (t"otter · project", t"project", t"otter", t"run 20231114-222104-abcd"))
+
+      test(m"a summary of a run has its name"):
+        val named: RunRecord = record(t"20231114-222105-abcd", t"otter")
+        val plain: RunRecord = record(t"20231114-222106-abcd", Unset)
+
+        ( Views.summary(Journal.Run(named, Unset, true)).name,
+          Views.summary(Journal.Run(plain, Unset)).name )
+
+      . assert(_ == (t"otter", Unset))
+
+      // A daemon which loads its history takes the names of its newest runs again; a name
+      // something else was issued meanwhile is that run's no longer.
+      test(m"the newest runs of a loaded history hold their names again, but for one taken"):
+        val directory: Optional[Path on Linux] = scratch()
+        val names: pyrocosm.Names = pyrocosm.Names(directory, words)
+        val beside: pyrocosm.Names = pyrocosm.Names(directory, words, other, moment)
+        val taken: Boolean = alone || beside.claim(t"bee", t"flame")
+
+        val records: List[RunRecord] =
+          List
+            ( record(t"20231114-222115-abcd", t"ant"), record(t"20231114-222114-abcd", t"bee"),
+              record(t"20231114-222113-abcd", Unset), record(t"20231114-222112-abcd", t"cat"),
+              record(t"20231114-222111-abcd", t"ant"), record(t"20231114-222110-abcd", t"dog") )
+
+        val runs: List[Journal.Run] = Journal.adopt(records, names, 5)
+        val held: List[Text] = names.held.filter(_.tool == t"fume").map(_.name)
+        val settled: List[Journal.Run] = Journal.settle(runs, names, 1)
+
+        ( taken, runs.map(_.held), runs.map(_.record.name), held.has(t"ant") && held.has(t"cat"),
+          held.size, settled.map(_.held), settled.map(_.record.name) == runs.map(_.record.name),
+          names.held.filter(_.tool == t"fume").map(_.name) )
+
+      . assert: result =>
+          val bee: Optional[Text] = if alone then t"bee" else Unset
+
+          result ==
+            ( true, List(true, alone, false, true, false, false),
+              List[Optional[Text]](t"ant", bee, Unset, t"cat", t"ant", t"dog"), true,
+              if alone then 3 else 2, List(true, false, false, false, false, false), true,
+              List(t"ant") )
+
+      // Last of the journal's tests, since it deletes the runs the others made.
+      test(m"a run pruned from the runs directory is listed no longer, and gives its name back"):
+        val old: Text = start(List(t"p.Tests"))
+        val name: Text = Journal.name(old).or(t"")
+        Journal.finish(old, Journal.Outcome.Passed, Unset)
+        // Ids sort by the second their runs began in, and these two must sort as they began.
+        Thread.sleep(1100L)
+        val young: Text = start(List(t"p.Tests"))
+        Journal.finish(young, Journal.Outcome.Passed, Unset)
+        val before: Boolean = pyrocosm.Names.shared.held.exists(_.name == name)
+        Journal.prune(Runs.ids.count(_.s.compareTo(old.s) > 0))
+        val after: Boolean = pyrocosm.Names.shared.held.exists(_.name == name)
+
+        ( before, after, Journal.completed.exists(_.id == old),
+          Journal.completed.exists(_.id == young), Journal.find(name).absent )
+
+      . assert(_ == (true, false, false, true, true))
 
     suite(m"Exit statuses"):
       test(m"every status of Fume's own is in 32–99, and no two are the same"):
