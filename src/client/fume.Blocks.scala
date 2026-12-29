@@ -673,10 +673,17 @@ object Blocks:
   // The end of the whole run, ruled off from the report above it: its verdict, the counts
   // behind it, and the legend. The counts are one sentence, the same in every manner, which
   // is the line a script reads a run by.
-  def verdict(totals: Doc.Totals): List[Block] =
+  //
+  // A run which was `interrupted`, by Ctrl+C or by its deadline, did not run all it was asked
+  // to: what it had run by then may all have passed, but the run did not, so it is not said
+  // to have. A test which failed before the interrupt failed all the same.
+  def verdict(totals: Doc.Totals, interrupted: Boolean = false): List[Block] =
     if totals.total == 0 then List(Block.paragraph(t"No tests were run.")) else
-      val tone: Tone = if totals.pass then Tone.Success else Tone.Failure
-      val word: Text = if totals.pass then t"PASS" else t"FAIL"
+      val tone: Tone =
+        if !totals.pass then Tone.Failure else if interrupted then Tone.Warning else Tone.Success
+
+      val word: Text =
+        if !totals.pass then t"FAIL" else if interrupted then t"INTERRUPTED" else t"PASS"
 
       def count(number: Int, what: Text): List[Inline] =
         List(Inline.Strong(Inline.text(number.show)), Inline.Textual(t" $what"))

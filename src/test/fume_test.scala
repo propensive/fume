@@ -1269,6 +1269,31 @@ object Tests extends Suite(m"Fume tests"):
               ( t"FAIL", t"210 passed, 3 failed, 1 aspire-passed, 0 aspire-failed, 214 total",
                 t"Check Pass   Cross Fail" )
 
+      test(m"an interrupted run whose tests had all passed is not said to have passed"):
+        def word(totals: Doc.Totals, interrupted: Boolean): List[Text] =
+          Blocks.verdict(totals, interrupted).bind:
+            case Block.Notice(_, title, _) => List(title.lay(t"")(Inline.plain(_)))
+            case _                         => Nil
+
+        val passing: Doc.Totals = Doc.Totals(4, 0, 0, 0, List(Doc.Status.Pass))
+        val failing: Doc.Totals = Doc.Totals(4, 1, 0, 0, List(Doc.Status.Pass, Doc.Status.Fail))
+
+        word(passing, false) + word(passing, true) + word(failing, true)
+
+      . assert(_ == List(t"PASS", t"INTERRUPTED", t"FAIL"))
+
+      test(m"an interrupted run's verdict is a warning, and its counts are as they were"):
+        Blocks.verdict(Doc.Totals(4, 0, 0, 0, List(Doc.Status.Pass)), true).bind:
+          case Block.Notice(tone, _, _)  => List(tone.toString.tt)
+          case Block.Paragraph(content)  => List(Inline.plain(content))
+          case _                         => Nil
+
+      . assert:
+          _ ==
+            List
+              ( t"Warning", t"4 passed, 0 failed, 0 aspire-passed, 0 aspire-failed, 4 total",
+                t"Check Pass" )
+
       test(m"a run of no tests has no verdict but to say so"):
         Blocks.verdict(Doc.Totals.zero)
 

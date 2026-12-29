@@ -1402,8 +1402,8 @@ private def dispatch()
 
             // The banner renders over the aggregate of every event-run suite; when every
             // suite ran legacy (each rendered its own report already), only the summary
-            // line prints.
-            totals.let(Blocks.verdict(_)).let(Fume.report(_, manner, renderer))
+            // line prints. An interrupted run's is of a part of the run, and says so.
+            totals.let(Blocks.verdict(_, watch.interrupted)).let(Fume.report(_, manner, renderer))
 
             // `0 of 0 suites passed` would read like a clean run; nothing ran at all. This
             // is the shape of an abort — Ctrl+C at the load gate, or before the first suite
