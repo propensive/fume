@@ -77,10 +77,9 @@ object Coverage:
   // The key `probably.Runner` records a test's coverage under.
   def key(ref: probably.TestEvent.Ref): Text = t"${ref.path.join(t"/")}#${ref.id}"
 
-  // Where recompiled classes are kept, under the XDG cache home; `Unset` if the environment
-  // names no home to put it under.
-  def directory(using Environment): Optional[Text] =
-    safely(Xdg.cacheHome[Path on Linux] / "fume" / "coverage").let(_.encode)
+  // Where recompiled classes are kept, under Fume's cache directory, which is Pyrocosm's to
+  // place; `Unset` if the environment names no home to put it under.
+  def directory(using Environment): Optional[Text] = Fume.cachePath(t"coverage").let(_.encode)
 
   // What a classpath holds that could be covered: its units, each known by the name of the
   // top-level class its TASTy file is named after (`iridescence.Rgb24`, which is the class and

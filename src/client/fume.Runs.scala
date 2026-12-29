@@ -41,7 +41,6 @@ import calendars.gregorianCalendar
 import charsets.utf8Charset
 import dysasymptotics.linearSize
 import pyrocosm.{Filing, Frames}
-import systems.javaBaseSystem
 import textSanitizers.skipSanitizer
 
 // Where runs are persisted: one directory per run under `$XDG_STATE_HOME/fume/runs/`
@@ -62,7 +61,7 @@ object Runs:
   private val located: Atomic[Optional[Path on Linux]] = Atomic.Ref.vacant[Path on Linux]
 
   def locate()(using Environment): Optional[Path on Linux] =
-    val found: Optional[Path on Linux] = safely(Xdg.stateHome[Path on Linux] / "fume" / "runs")
+    val found: Optional[Path on Linux] = Fume.statePath(t"runs")
 
     found.let: path => located() = path
     found

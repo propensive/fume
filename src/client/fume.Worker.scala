@@ -62,6 +62,12 @@ object Worker:
     def portKeyword: Text = t"listenPort"
     def port: Int = Relay.port
 
+    // The settings the listener reads, each with a flag of its own: `--listen-port`,
+    // `--listen-token` and `--capability` are honoured by `fume listen`, and by the daemon when
+    // a configuration says `listen`.
+    override def declared: List[Setting of Text] =
+      List(fume.ui.ListenPort.setting, fume.ui.ListenToken, fume.ui.Capability)
+
     @scala.caps.unsafe.untrackedCaptures
     @volatile
     private var listener: Optional[Peer.Listener[Relay]] = Unset

@@ -107,9 +107,10 @@ object ui:
   // A `Setting`, not a `Flag`, so a project can fix its classpath once in
   // `.pyrocosm/fume/config.tel` (one `classpath` entry per line — see `pyrocosm.Tool`) instead of
   // repeating it on every invocation; `-c`/`--classpath` and the `fume.classpath`
-  // property/`FUME_CLASSPATH` variable override it, all as ':'-separated entries.
+  // property/`FUME_CLASSPATH` variable replace it, all as ':'-separated entries. Its text is
+  // read as a list of paths by where it was written (`classpathSetting`).
   val Classpath =
-    Setting[LocalClasspath]
+    Setting[Text]
       ( t"classpath",
         t"a jar or ':'-separated classpath holding compiled test suites",
         aliases = proscenium.List('c') )
@@ -237,12 +238,29 @@ object ui:
   // controllers on, and the port the daemon listens on when a config says `listen`.
   val Machine = Setting[Text](t"machine", t"run the selection on this machine of the swarm")
 
-  val ListenPort =
-    Setting[Text](t"listenPort", t"the port on which `fume listen` accepts other machines' runs")
+  val ListenPort: Tool.PortSetting =
+    Tool.port
+      ( t"listenPort",
+        pyrocosm.Ports.fumeListener,
+        t"the port on which `fume listen` accepts other machines' runs" )
+
+  // What else the listener reads (`Worker.service` declares them, with its port): the token a
+  // controller must present, as a file which holds it or as the token itself, in place of this
+  // machine's own; and the words which describe this machine to a controller.
+  val ListenToken =
+    Setting[Text]
+      ( t"listenToken",
+        t"the token `fume listen` expects of a controller: a file holding it, or the token" )
+
+  val Capability =
+    Setting[Text]
+      ( t"capability", t"words describing this machine to a controller, ':'-separated" )
 
   // The MCP server: `mcp-port` is the port the daemon serves it on, from its start. `retention`
   // is how many runs the runs directory keeps.
-  val McpPort = Setting[Text](t"mcpPort", t"the port on which the daemon serves the MCP server")
+  val McpPort: Tool.PortSetting =
+    Tool.port
+      ( t"mcpPort", pyrocosm.Ports.fumeMcp, t"the port on which the daemon serves the MCP server" )
 
   val Retention =
     Setting[Text](t"retention", t"how many runs to keep in the runs directory; 200 by default")
@@ -315,8 +333,9 @@ object ui:
 private val valued: List[Flag | Setting] =
   List
     ( ui.Classpath, ui.Suite, ui.Kind, ui.Tag, ui.Axis, ui.Exclude, ui.FailFast, ui.MaxLoad,
-      ui.DurationScale, ui.Target, ui.Machine, ui.ListenPort, ui.McpPort, ui.Retention,
-      ui.Timeout, ui.Coverage, ui.CoverageOptions, ui.Program, ui.Platform )
+      ui.DurationScale, ui.Target, ui.Machine, ui.ListenPort.setting, ui.ListenToken,
+      ui.Capability, ui.McpPort.setting, ui.Retention, ui.Timeout, ui.Coverage,
+      ui.CoverageOptions, ui.Program, ui.Platform )
 
 // The options each subcommand takes, for it to refuse any other (`strays`): an option nothing
 // reads would otherwise be dropped without a word, and a mistyped `--fail-fats` run every test.
@@ -331,8 +350,8 @@ private val listing: List[Flag | Setting] =
 private def listOptions: List[Flag | Setting] = listing + switches + forking + serviceOptions
 private val watching: List[Flag | Setting] = List(ui.Classpath, ui.Suite, ui.FailFast)
 private def watchOptions: List[Flag | Setting] = watching + switches + serviceOptions
-private val listening: List[Flag | Setting] = List(ui.ListenPort)
-private def listenOptions: List[Flag | Setting] = listening + serviceOptions
+// `listen` takes the listener's settings, which its service declares.
+private def listenOptions: List[Flag | Setting] = serviceOptions
 private def serviceOptions: List[Flag | Setting] = Fume.serviceSettings
 
 // Reads all four kind switches — unconditionally, so that every one of them registers for
@@ -1618,10 +1637,12 @@ private def dispatch()
     // listener is advertised on the swarm, so a machine which has joined this one finds it by
     // name; `fume swarm invite` is how it joins.
     case ui.Listen() :: rest =>
-      val port: Int = ui.ListenPort() match
-        case text: Text => safely(text.as[Int]).or(Relay.port)
-        case _          => Relay.port
-
+      // The listener's port, and the reader of everything else it declares, whose flags are
+      // read here, while the command line is there to read. A port which is not one is
+      // refused, where it used to be taken for the default.
+      val port: Tool.Ported = Fume.port(ui.ListenPort)
+      Fume.declare()
+      val settings: Text -> Optional[Text] = Fume.reader(fume.Worker.service)
       val unknown: List[Text] = rest.strays(listenOptions)
       val surplus: Boolean = !rest.operands(valued).nil
 
@@ -1641,11 +1662,18 @@ private def dispatch()
 
         safely(Peer.identity) match
           case _ if !unknown.nil || surplus =>
-            Fume.misuse(t"fume listen [--listen-port <port>]", unknown)
+            Fume.misuse
+              ( t"fume listen [--listen-port <port>] [--listen-token <token>] " +
+                  t"[--capability <words>]",
+                unknown )
+
+          case _ if !port.valid =>
+            Fume.misported(port)
 
           case identity: Peer.Identity =>
+            val number: Int = port.number.or(Relay.port)
             Render.announce(t"this machine's identity is ${Peer.render(identity.fingerprint)}")
-            Render.announce(t"listening for fume controllers on port $port (Ctrl+C to stop)")
+            Render.announce(t"listening for fume controllers on port $number (Ctrl+C to stop)")
 
             Render.announce:
               t"`fume swarm invite` here admits another machine, which then runs with --machine"
@@ -1657,7 +1685,7 @@ private def dispatch()
             // Vouched pure for the task, as above.
             val serve: () -> Unit =
               scala.caps.unsafe.unsafeAssumePure:
-                () => Fume.run(fume.Worker.service, port)
+                () => Fume.run(fume.Worker.service, number, settings)
 
             async:
               try serve() finally stopped() = true
@@ -1718,34 +1746,38 @@ private def dispatch()
 // `Pathname.complete` — tilde expansion, resolution against the invocation's working
 // directory, and descent into a directory as it is typed, exactly as a positional path
 // argument completes.
+//
+// The classpath is a list of paths, read by Pyrocosm's rules for one (`Tool#paths`). One source
+// gives the whole list: the flag, the property or the variable, as ':'-separated entries, in
+// place of what a file configures, and the project's file in place of the user's. And a
+// relative entry means a different place by where it was written: under the directory the
+// command was run in if the invocation wrote it, and under the project's root if a
+// configuration file did, so that a project's `classpath` names the same jar wherever in the
+// project fume is run.
 private def classpathSetting()
-  ( using cli: Cli, interpreter: Interpreter, configurator: Configurator )
+  ( using cli: Cli, interpreter: Interpreter, configurator: Configurator, environment: Environment )
 :   Optional[LocalClasspath] =
 
-  // Only the (pure) directory name is captured by the lambdas below, not the `Cli` capability
+  // Only the (pure) directory name is captured by the lambda below, not the `Cli` capability
   // itself, which a pure `Discoverable` may not close over.
   val workingDirectory: Text = cli.workingDirectory.directory()
+  given wd: WorkingDirectory = () => workingDirectory
+  val pathnames: Text is Discoverable = (operand, tab) => Pathname.complete(operand, tab)
 
-  // Decodes ':'-separated entries to `LocalClasspath`, expanding `*` globs against the
-  // invocation's working directory (`Suites.expand`), so flags, environment variables and
-  // configuration values all accept e.g. `out/*/test/assembly.dest/out.jar`. Hellenism's own
-  // decodable is not used: it captures a `Tactic[Property.Error]` (reading the platform path
-  // separator as a system property), which the pure `Setting` read cannot supply — and it
-  // knows nothing of globs. As upstream, an entry ending `.jar` is a jar, anything else a
+  // Read once for its completions, which `Tool#list` does not take, and then as the list.
+  Tool.settingValue(ui.Classpath, pathnames)
+  val project: Tool.Project = Fume.project(workingDirectory)
+
+  // Each entry, now absolute, has its `*` globs expanded (`Suites.expand`), so that flags,
+  // environment variables and configuration values all accept e.g.
+  // `out/*/test/assembly.dest/out.jar`. An entry ending `.jar` is a jar, anything else a
   // directory.
-  given decodable: (LocalClasspath is Decodable in Text) = text =>
+  Fume.list(ui.Classpath).let: (listed: Tool.Sourced[List[Text]]) =>
     val expanded: List[Text] =
-      text.cut(t":").filter(_ != t"").bind[List[Text], Text, List[Text]]: (entry: Text) =>
-        Suites.expand(workingDirectory, entry)
+      project.paths(listed).bind[List[Text], Text, List[Text]]: (path: Path on Linux) =>
+        Suites.expand(workingDirectory, path.encode)
 
     LocalClasspath(expanded.map(Classpaths.entry(_))*)
-
-  given wd: WorkingDirectory = () => workingDirectory
-
-  given discoverable: (LocalClasspath is Discoverable) = (operand, tab) =>
-    Pathname.complete(operand, tab)
-
-  ui.Classpath()
 
 // Reads `--suite` as a `Prospective` handle (its value resolves now, in the pure section, but
 // is only USED inside `execute`), offering the suites discovered on the (already-read)

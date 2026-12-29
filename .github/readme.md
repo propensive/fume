@@ -235,7 +235,7 @@ invocation, so edits take effect immediately.
 
 The schema is exactly fume's set of `Setting`s: each setting's camelCase name is a kebab-case
 TEL keyword. A keyword's atom is the setting's value; a bare keyword means `true`; a repeated
-keyword joins its atoms with `:` (used for multi-entry classpaths). For example:
+keyword is a list, one entry to a line (used for multi-entry classpaths). For example:
 
 ```
 tel 1.0
@@ -244,6 +244,13 @@ classpath out/tests.jar
 classpath out/util.jar
 fail-fast
 ```
+
+A relative `classpath` entry means a different place by where it is written. In a configuration
+file it is resolved against the project's root, the directory which holds `.pyrocosm`, so the
+file above names the same two jars wherever in the project fume is run. On the command line, in
+`FUME_CLASSPATH` or in the `fume.classpath` property, it is resolved against the directory the
+command is run in, as a shell would resolve it. One source gives the whole classpath: `-c`
+replaces what a file configures, and the project's file what the user's does.
 
 A run can be given a deadline with `timeout` (or `--timeout`), in the same forms as `--target`:
 seconds when bare (`90`), or suffixed (`45s`, `15m`, `2h`). It bounds the whole run, from its
@@ -419,8 +426,10 @@ pins that fingerprint and presents the token — the SSH known-hosts model, expr
 the worker, `listen` in a config file starts the listener with the daemon, `listen-port` sets
 its port (8091 by default), and `listen-token` names the token it expects (a file, or the token
 itself); without one, the machine's own token at `~/.config/pyrocosm/token` is generated and
-used. `capability` words are reported to controllers. A worker runs one selection at a time and
-refuses a second controller as busy; Ctrl+C at the controller aborts the run on the worker, as
+used. `capability` words are reported to controllers. Each of the three is an option too:
+`fume listen --listen-port 9000 --listen-token ~/secret --capability linux:quiet`. A port which
+is not a whole number from 0 to 65535 is refused, and the listener is not started on another.
+A worker runs one selection at a time and refuses a second controller as busy; Ctrl+C at the controller aborts the run on the worker, as
 does a lost connection.
 
 The two fumes need not be the same version: the worker never decodes a suite's events, so only
