@@ -2658,7 +2658,16 @@ object Tests extends Suite(m"Fume tests"):
           val names: List[Text] = schema.properties.as[Map[Text, Json]].keys.to[List]
           (names.size, schema.properties.Totals.properties.passed.description.as[Text])
 
-      . assert(_ == (28, t"tests which passed, including measurements which completed"))
+      . assert(_ == (31, t"tests which passed, including measurements which completed"))
+
+      // What every Pyrocosm daemon's tools answer with is described beside Fume's own types.
+      test(m"the schema describes the types of the tools every daemon answers"):
+        dynamically[Json]:
+          val schema: Json = Api.schema(t"0.8.0").in[Json]
+          val names: Set[Text] = schema.properties.as[Map[Text, Json]].keys.to[Set]
+          List(t"Job", t"PyrocosmDaemon", t"PyrocosmService", t"Daemon", t"Service").all(names.has(_))
+
+      . assert(_ == true)
 
       test(m"the documentation carries the schema the server serves"):
         import formatting.indentedJsonFormatting
@@ -2706,7 +2715,7 @@ object Tests extends Suite(m"Fume tests"):
       . assert:
           _ == Set(t"runs", t"runsIn", t"run", t"results", t"suiteResults", t"failures", t"test",
                    t"benchmarks", t"captured", t"processes", t"suites", t"tests", t"launch",
-                   t"cancel")
+                   t"cancel", t"daemon", t"jobs", t"job")
 
       test(m"every tool parameter is required, and documented"):
         dynamically[Json]:

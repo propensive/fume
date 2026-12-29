@@ -44,8 +44,8 @@ import threads.platformThreads
 // terminal, no board, no working directory but the classpath's own. The suites stream through
 // the event protocol into a model of their own, journalled and persisted exactly as a run from
 // a shell is, so the dashboard shows it live and the server answers for it; the launch returns
-// at once with the run's id, and `cancel` aborts it as Ctrl+C would. Modelled on the worker's
-// run for another machine, which is the same thing with a controller watching.
+// at once with the run's id, and its job's being called off aborts it as Ctrl+C would. Modelled
+// on the worker's run for another machine, which is the same thing with a controller watching.
 object Headless:
   // Starts the run, or `Unset` when the classpath has no suites. The suites are those the
   // terms reach, as for a run from a shell, so the run record lists what actually runs.
@@ -71,10 +71,6 @@ object Headless:
       thread.setDaemon(true)
       thread.start()
       id
-
-  // Aborts a run in flight in this daemon, by its job; `false` for one which is not, or has
-  // finished.
-  def cancel(id: Text): Boolean = Journal.cancel(id)
 
   private def entryPath(entry: Classpath.Entry): Text = entry match
     case Classpath.Entry.Jar(path)       => path

@@ -34,13 +34,9 @@ package fume
 
 import soundness.*
 
-import codepages.utf8Codepage
 import errorDiagnostics.emptyDiagnostics
 import formatting.indentedJsonFormatting
-import internetAccess.online
-import logging.silentLogging
-import pyrocosm.McpService
-import webserverErrorPages.minimalErrorPage
+import pyrocosm.{McpService, Tool}
 
 // Fume as an MCP server: the tools an agent calls to ask about runs — the journal's and the
 // persisted ones — their results and failures, the daemon's processes, and the tests a
@@ -57,21 +53,26 @@ import webserverErrorPages.minimalErrorPage
 // tool with a sensible default is a tool of its own (`runs` and `runsIn`), and `last` names
 // the newest run wherever a run id is taken. Every answer is a JSON value of an `Api` type,
 // whose schema `fume://schema` serves.
-object McpServer extends Mcp.Server():
-  class Session() extends Mcp.Session
-  def initialize(): Session = new Session()
-
-  def name: Text = t"fume"
-
+//
+// It is made from the server every Pyrocosm tool's is (`pyrocosm.McpServer`), which gives it its
+// session, its version, its documentation, and the four tools every daemon answers: `daemon`,
+// what it is and serves, and `jobs`, `job` and `cancel`, of the daemon's registry of jobs, in
+// which every run in flight is one. Each is had by overriding it, since the specification is
+// derived from the methods this object declares.
+object McpServer extends pyrocosm.McpServer(t"fume"):
   def description: Text =
     t"Test and benchmark runs, their results, and the processes of the fume daemon"
 
-  def prompts: List[Mcp.Prompt] = Nil
+  // A daemon whose client has registered nothing yet has no version to say.
+  def release: Text = answers.let(_.version).or(t"0.0.0")
 
-  // A development build's version is a tree hash, which is no semver; such a build serves as
-  // 0.0.0.
-  def version: Semver =
-    safely(answering.version.as[Semver]).or(unsafely(t"0.0.0".as[Semver]))
+  override def daemon(): pyrocosm.McpServer.Daemon = super.daemon()
+  override def jobs(): List[pyrocosm.McpServer.Job] = super.jobs()
+  override def job(id: Text): List[pyrocosm.McpServer.Job] = super.job(id)
+
+  // A run is a job under its own id, and is called off as one; `last` names the newest run
+  // here as it does wherever a run is named, which the registry of jobs does not know.
+  override def cancel(id: Text): Boolean = super.cancel(answering.resolve(id))
 
   // What the daemon knows, as the client supplies it.
   trait Answers:
@@ -90,7 +91,8 @@ object McpServer extends Mcp.Server():
     def tests(classpath: Text, terms: Text): List[Api.IndexedTest]
     def latest: Optional[Api.RunDetail]
     def launch(classpath: Text, terms: Text): Api.RunSummary
-    def cancel(run: Text): Boolean
+    // The id of the run a word names, `last` being the newest; any other word is itself.
+    def resolve(id: Text): Text
 
   @volatile
   private var answers: Optional[Answers] = Unset
@@ -175,35 +177,29 @@ object McpServer extends Mcp.Server():
       "`failures` follow it as it goes" )
   def launch(classpath: Text, terms: Text): Api.RunSummary = answering.launch(classpath, terms)
 
-  @tool
-  @about
-    ( "Abort a run launched through this server, as Ctrl+C would; `true` if the run was in " +
-      "flight here" )
-  def cancel(run: Text): Boolean = answering.cancel(run)
-
   @resource("fume://schema")
   @about("The JSON Schema of every type the tools answer with, by name")
   def schema: Text = Api.schema(answering.version).in[Json].show
 
   @resource("fume://docs")
   @about("How to use this server: its tools, resources, vocabularies and the run directory")
-  def docs: Text = McpServer.documentation
+  def docs: Text = documentation
 
   @resource("fume://runs/latest")
   @about("The newest run in detail, as `run` answers for `last`")
   def latest: Text = answering.latest.let(_.in[Json].show).or(t"{}")
 
-  // The documentation, bundled as `res/fume/mcp.md` beside the dashboard's icons, read through
-  // the thread's context classloader as the dashboard's assets are.
-  lazy val documentation: Text =
-    pyrocosm.Resources.text(t"fume/mcp.md")
-    . or(t"The documentation was not bundled with this build of fume.")
+  // The port the daemon serves this server on, from its start: 8092, unless `mcp-port` (or
+  // `--mcp-port`) says another. Declared here, beside the service which reads it, and named
+  // among Fume's settings as `ui.McpPort`.
+  val listening: Tool.PortSetting =
+    Tool.port
+      ( t"mcpPort", pyrocosm.Ports.fumeMcp, t"the port on which the daemon serves the MCP server" )
 
   // The `mcp` service, which the daemon runs for as long as it lives: Pyrocosm's own, serving
-  // this server at `/mcp` on its port (`Ports.fumeMcp`, 8092, unless `mcp-port` says another),
-  // where the hub finds it by its advert and answers for it beside every other tool's. The
-  // dashboard chains the service's `answer` after its own assets.
-  val service: McpService = unsafely(McpService(McpServer, pyrocosm.Ports.fumeMcp))
-
-  // The port the `mcp` service is serving on, for `processes`.
-  def serving: Optional[Int] = service.bound
+  // this server at `/mcp` on its port, where the hub finds it by its advert and answers for it
+  // beside every other tool's. The port is a setting the service declares, so that its flag is
+  // read where the daemon starts as its keyword in a configuration is. The dashboard chains
+  // the service's `answer` after its own assets.
+  val service: McpService =
+    unsafely(McpService(McpServer, listening.default, declared = List(listening.setting)))

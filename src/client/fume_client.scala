@@ -259,9 +259,7 @@ object ui:
 
   // The MCP server: `mcp-port` is the port the daemon serves it on, from its start. `retention`
   // is how many runs the runs directory keeps.
-  val McpPort: Tool.PortSetting =
-    Tool.port
-      ( t"mcpPort", pyrocosm.Ports.fumeMcp, t"the port on which the daemon serves the MCP server" )
+  val McpPort: Tool.PortSetting = fume.McpServer.listening
 
   val Retention =
     Setting[Text](t"retention", t"how many runs to keep in the runs directory; 200 by default")

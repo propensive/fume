@@ -51,7 +51,10 @@ its bolt code: `↯/f.29.1.2 no run is known as …`.
 | `suites` | `classpath` | `IndexedSuite[]`: the suites a classpath declares, from its index, running nothing |
 | `tests` | `classpath`, `terms` | `IndexedTest[]`: the tests a classpath declares, narrowed by space-separated selection terms as `fume list` takes them |
 | `launch` | `classpath`, `terms` | `RunSummary`: starts a run of the classpath's suites, narrowed by space-separated selection terms as `fume run` takes them, and answers at once; `run`, `results` and `failures` follow it as it goes |
-| `cancel` | `run` | `true` if the run was launched here and in flight, and is now aborted |
+| `cancel` | `id` | `true` if the run, or any other job of the daemon's, was in flight here, and is now called off, as Ctrl+C would call it off; `id` may be `last` |
+| `daemon` | | `PyrocosmDaemon`: the daemon's version, its pid, its machine and the services it is running, as every Pyrocosm tool's daemon answers |
+| `jobs` | | `Job[]`: the jobs the daemon is carrying out and has lately carried out, newest first; every run in flight is one, under the run's id |
+| `job` | `id` | `Job[]`: the job of that id, or none |
 
 A `classpath` is `:`-separated jars and directories, absolute, with globs expanded as
 `--classpath` expands them. A `TestResult` carries a `rerun` command which runs exactly that
@@ -365,6 +368,27 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
         "className",
         "method",
         "samples"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "PyrocosmService": {
+      "properties": {
+        "name": {
+          "description": "the keyword which asks for the service: `serve`, `mcp`, or a tool's own",
+          "optional": false,
+          "type": "string"
+        },
+        "port": {
+          "description": "the port the service is reached on, on this machine",
+          "optional": false,
+          "type": "integer"
+        }
+      },
+      "optional": false,
+      "required": [
+        "name",
+        "port"
       ],
       "additionalProperties": false,
       "type": "object"
@@ -1069,6 +1093,73 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
         "failed",
         "aspirePassed",
         "aspireFailed"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Job": {
+      "properties": {
+        "state": {
+          "description": "a short phrase about how the job is going; empty where there is none",
+          "optional": false,
+          "type": "string"
+        },
+        "finished": {
+          "description": "when the job ended; absent while it is running",
+          "format": "date-time",
+          "optional": true,
+          "type": "string"
+        },
+        "invoker": {
+          "description": "who asked for the job: `human`, an agent's name, `mcp`, or `remote`",
+          "optional": false,
+          "type": "string"
+        },
+        "outcome": {
+          "description": "`succeeded`, `failed`, `cancelled` or `timed-out`; absent while it is running",
+          "optional": true,
+          "type": "string"
+        },
+        "destination": {
+          "description": "where the job's own view is, as a URL or a path of the tool's front-end",
+          "optional": true,
+          "type": "string"
+        },
+        "progress": {
+          "description": "how much of the job is done, from 0 to 1, where that is known",
+          "optional": true,
+          "type": "number"
+        },
+        "title": {
+          "description": "what the job is",
+          "optional": false,
+          "type": "string"
+        },
+        "id": {
+          "description": "the job's id, by which it is asked for and called off",
+          "optional": false,
+          "type": "string"
+        },
+        "running": {
+          "description": "whether the job is still being carried out",
+          "optional": false,
+          "type": "boolean"
+        },
+        "started": {
+          "description": "when the job began, ISO 8601 in UTC",
+          "format": "date-time",
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "optional": false,
+      "required": [
+        "id",
+        "title",
+        "running",
+        "state",
+        "started",
+        "invoker"
       ],
       "additionalProperties": false,
       "type": "object"
@@ -3277,6 +3368,66 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
       "optional": false,
       "required": [
         "ref"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "PyrocosmDaemon": {
+      "properties": {
+        "services": {
+          "description": "the services the daemon is running, each with its port",
+          "items": {
+            "properties": {
+              "name": {
+                "description": "the keyword which asks for the service: `serve`, `mcp`, or a tool's own",
+                "optional": false,
+                "type": "string"
+              },
+              "port": {
+                "description": "the port the service is reached on, on this machine",
+                "optional": false,
+                "type": "integer"
+              }
+            },
+            "optional": false,
+            "required": [
+              "name",
+              "port"
+            ],
+            "additionalProperties": false,
+            "type": "object"
+          },
+          "optional": false,
+          "type": "array"
+        },
+        "tool": {
+          "description": "the tool whose daemon this is",
+          "optional": false,
+          "type": "string"
+        },
+        "machine": {
+          "description": "the name of the machine the daemon runs on",
+          "optional": false,
+          "type": "string"
+        },
+        "version": {
+          "description": "the tool's version",
+          "optional": false,
+          "type": "string"
+        },
+        "pid": {
+          "description": "the daemon's pid",
+          "optional": false,
+          "type": "integer"
+        }
+      },
+      "optional": false,
+      "required": [
+        "tool",
+        "version",
+        "pid",
+        "machine",
+        "services"
       ],
       "additionalProperties": false,
       "type": "object"
