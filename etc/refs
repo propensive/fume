@@ -5,4 +5,4 @@
 # build reads this file (`deps` in build.mill); `make sync-deps` and CI install what it names.
 # See propensive/.github for the whole flow.
 propensive/soundness	0.86.0
-propensive/pyrocosm	0.29.1-00250d5f3c1f	3f45c28d80c9a0d8e51d8856453de40de96bf1a6
+propensive/pyrocosm	0.29.1-38ed741f0b61	dbd1082e53db8427e39998a830bc9ff05d20cf53
