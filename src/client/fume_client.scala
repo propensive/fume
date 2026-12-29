@@ -47,7 +47,7 @@ import pyrocosm.decodables.boolean
 // text metric and the gauge palette.
 import pyrocosm.standardRendering.given
 import pyrocosm.{Advert, Attend, Blobs, Boards, Channel, Classpaths, Machine, Manner, Peer}
-import pyrocosm.{Swarm, Swarming, TerminalRenderer}
+import pyrocosm.{Swarming, TerminalRenderer}
 // The command line as every Pyrocosm tool reads it: the body of a command with its output, the
 // words which are operands, the options a command does not take, and a repeatable flag.
 import pyrocosm.{ambient, operands, strays, Repeated}
@@ -248,17 +248,14 @@ object ui:
         pyrocosm.Ports.fumeListener,
         t"the port on which `fume listen` accepts other machines' runs" )
 
-  // What else the listener reads (`Worker.service` declares them, with its port): the token a
+  // What else the listener reads (`Worker.service` declares it, with its port): the token a
   // controller must present, as a file which holds it or as the token itself, in place of this
-  // machine's own; and the words which describe this machine to a controller.
+  // machine's own. The words which describe this machine to a controller are every tool's
+  // `capability` (`Tool.ui.Capability`), which the listener declares too.
   val ListenToken =
     Setting[Text]
       ( t"listenToken",
         t"the token `fume listen` expects of a controller: a file holding it, or the token" )
-
-  val Capability =
-    Setting[Text]
-      ( t"capability", t"words describing this machine to a controller, ':'-separated" )
 
   // The MCP server: `mcp-port` is the port the daemon serves it on, from its start. `retention`
   // is how many runs the runs directory keeps.
@@ -338,7 +335,7 @@ private val valued: List[Flag | Setting] =
   List
     ( ui.Classpath, ui.Suite, ui.Kind, ui.Tag, ui.Axis, ui.Exclude, ui.FailFast, ui.MaxLoad,
       ui.DurationScale, ui.Target, ui.Machine, ui.ListenPort.setting, ui.ListenToken,
-      ui.Capability, ui.McpPort.setting, ui.Retention, ui.Timeout, ui.Coverage,
+      Tool.ui.Capability, ui.McpPort.setting, ui.Retention, ui.Timeout, ui.Coverage,
       ui.CoverageOptions, ui.Program, ui.Platform )
 
 // The options each subcommand takes, for it to refuse any other (`strays`): an option nothing
@@ -1126,7 +1123,7 @@ private def dispatch()
                 if !passed && failFast then state.stop = true
 
               val outcome: scala.Either[Peer.Error.Reason, Unit] =
-                Peer.exchange[Relay, Unit](machine, t"fume", Fume.version, Relay.codec, Relay.port):
+                fume.Worker.service.exchange(machine):
                   session =>
                     val identity = session.peer.identity
 
@@ -1149,9 +1146,7 @@ private def dispatch()
                               t"(${bytes/1024} KiB)"
 
                         shipping.each: (entry, data) =>
-                          Blobs.chunks(data).each: (offset, chunk) =>
-                            val last: Boolean = offset + chunk.length >= data.length
-                            session.send(Relay.Blob(entry.digest, offset, last), chunk)
+                          Blobs.supply(session, entry.digest, data)(Relay.Blob(_, _, _))
 
                         session.send(Relay.Start)
 
@@ -1776,17 +1771,10 @@ private object Executor:
   // advertises itself too, under its hostname, but granted this one no token, which the run
   // reports when it is chosen. A declaration of the same identity lends its name and token to
   // the advertised machine, so a box declared by hand and later joined is one machine.
+  //
+  // Which machines those are is the listener's own to say (`PeerService#offers`), as it is for
+  // every tool's; how each is described is Fume's.
   def all(known: List[Machine]): List[Executor] =
-    val swarm: Optional[Swarm] = Swarm.of(Fume.name)
-    val self: Text = swarm.let(_.node.identity).or(t"")
-
-    def listening(advert: Advert): Boolean =
-      advert.node.tool == Fume.name && advert.node.identity != self &&
-        advert.services.exists(_.name == t"listen")
-
-    def declared(advert: Advert): Optional[Machine] =
-      known.seek: machine => machine.identity.let(_.serialize[Hex]) == advert.node.identity
-
     def describe(advert: Advert): Text =
       val load: Text = advert.load.lay(t""): load =>
         val hundredths: Long = (load*100.0).toLong
@@ -1794,33 +1782,10 @@ private object Executor:
 
       t"${advert.os} ${advert.arch}, ${advert.cores.show} cores$load; fume ${advert.node.version}"
 
-    def advertised(advert: Advert): Executor =
-      val machine: Optional[Machine] = declared(advert)
-
-      val hosts: List[Text] =
-        if advert.node.hosts.nil then machine.let(_.hosts).or(Nil) else advert.node.hosts
-
-      val reached: Machine =
-        Machine
-          ( machine.let(_.name).or(advert.node.machine),
-            hosts,
-            advert.services.seek(_.name == t"listen").let(_.port),
-            Peer.parseFingerprint(advert.node.identity),
-            machine.let(_.token),
-            advert.capabilities )
-
-      Executor(reached, describe(advert))
-
-    val swarmed: List[Executor] =
-      swarm.let(_.nodes().to[List]).or(Nil).filter(listening(_)).map(advertised(_))
-
-    val names: List[Text] = swarmed.map(_.machine.name)
-
-    val rest: List[Executor] =
-      known.filter { machine => !names.has(machine.name) }.map: machine =>
-        Executor(machine, t"declared in a machine block; not on the swarm")
-
-    swarmed + rest
+    fume.Worker.service.offers(known).map: offer =>
+      Executor
+        ( offer.machine,
+          offer.advert.lay(t"declared in a machine block; not on the swarm")(describe(_)) )
 
 // A machine a selection can be sent to, and how its completion describes it.
 private case class Executor(machine: Machine, description: Text)

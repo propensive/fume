@@ -38,7 +38,7 @@ import soundness.{Relay as _, *}
 import dysasymptotics.linearSize
 import environments.javaBaseEnvironment
 import probates.cancelProbate
-import pyrocosm.{Blobs, Channel, Machine, Peer, Tool}
+import pyrocosm.{Blobs, Channel, Peer, PeerService}
 
 // This daemon as a WORKER: a `Tool.Service` that listens (on `listen-port`, 8091 by default)
 // for a controller — a fume on another machine, invoked with `--machine <this machine>` — and runs
@@ -53,49 +53,18 @@ import pyrocosm.{Blobs, Channel, Machine, Peer, Tool}
 object Worker:
   private val running: Atomic[Boolean] = Atomic(false)
 
-  // The identity and token a listener needs, from the process's own environment: a service
-  // runs for the daemon, outside any invocation.
-  private def identity: Optional[Peer.Identity] = safely(Peer.identity)
-
-  val service: Tool.Service = new Tool.Service:
-    def keyword: Text = t"listen"
-    def portKeyword: Text = t"listenPort"
-    def port: Int = Relay.port
-
-    // The settings the listener reads, each with a flag of its own: `--listen-port`,
-    // `--listen-token` and `--capability` are honoured by `fume listen`, and by the daemon when
-    // a configuration says `listen`.
-    override def declared: List[Setting of Text] =
-      List(fume.ui.ListenPort.setting, fume.ui.ListenToken, fume.ui.Capability)
-
-    @scala.caps.unsafe.untrackedCaptures
-    @volatile
-    private var listener: Optional[Peer.Listener[Relay]] = Unset
-
-    // `listen-token` names the shared secret (a file, or the secret itself); without it the
-    // machine's own token file is used, generated on first use. `capability` words describe
-    // the machine to controllers.
-    def serve(port: Int, settings: Text => Optional[Text])(using monitor: Monitor, probate: Probate)
-    :   Unit =
-
-      identity.let: identity =>
-        val token: Optional[Text] = settings(t"listenToken").let(Machine.secret(_)).or(Peer.token)
-
-        token.let: token =>
-          val capabilities: List[Text] =
-            settings(t"capability").lay(Nil: List[Text])(_.cut(t":").filter(_ != t""))
-
-          val gate: () => Optional[Text] = () => if running() then Peer.Refusal.busy else Unset
-
-          val made: Peer.Listener[Relay] =
-            Peer.Listener[Relay]
-              ( t"fume", Fume.version, Relay.codec, token, identity, capabilities, gate )
-              ( Worker.run(_) )
-
-          listener = made
-          made.serve(port)
-
-    def stop(): Unit = listener.let(_.stop())
+  // The listener as every tool's for other machines is made (`PeerService`): Pyrocosm's
+  // handshake, by this machine's identity and the token `listen-token` names (a file, or the
+  // secret itself; without it, the machine's own token, generated on first use), saying the
+  // words of `capability` to each controller. It starts only where it is asked for: by `listen`
+  // in a configuration, with the daemon, or by `fume listen`, until that is stopped. What is
+  // Fume's is the exchange after the handshake (`run`), and that one run at a time is taken.
+  val service: PeerService[Relay] = new PeerService[Relay](t"fume", t"listen", fume.ui.ListenPort):
+    def version: Text = Fume.version
+    def codec: Channel.Codec[Relay] = Relay.codec
+    override def token: Optional[Setting of Text] = fume.ui.ListenToken
+    override def gate(): Optional[Text] = if running() then Peer.Refusal.busy else Unset
+    def handle(session: Peer.Session[Relay])(using Monitor): Unit = Worker.run(session)
 
   // Waits for the load average to fall below `target`, silently: the controller has the
   // terminal, and the wait is theirs to report.
@@ -123,34 +92,30 @@ object Worker:
               val assembly = Blobs.Assembly(store)
 
               // Blobs arrive until `start`; a chunk whose digest lies ends the run.
-              def gather(): Boolean = session.receive() match
-                case Channel.Frame.Message(Relay.Blob(digest, _, last)) =>
-                  session.receive() match
-                    case Channel.Frame.Raw(data) =>
-                      assembly.receive(digest, data, last) match
-                        case false =>
-                          val reason: Text = t"the bytes sent for $digest do not have that digest"
-                          session.send(rejection(1, reason))
-                          false
+              val gathered: Blobs.Gathered =
+                Blobs.gather(session, assembly)
+                  ( _ match
+                      case Relay.Blob(digest, _, last) => (digest, last)
+                      case _                           => Unset )
+                  ( _ == Relay.Start )
 
-                        case _ =>
-                          gather()
+              gathered match
+                case Blobs.Gathered.Corrupt(digest) =>
+                  val reason: Text = t"the bytes sent for $digest do not have that digest"
+                  session.send(rejection(1, reason))
 
-                    case _ =>
-                      false
+                case Blobs.Gathered.Complete =>
+                  val missing: List[Text] = store.missing(entries.map(_.digest))
 
-                case Channel.Frame.Message(Relay.Start) => true
-                case _                                  => false
+                  if !missing.nil
+                  then
+                    val reason: Text = t"${missing.size} classpath entries were never received"
+                    session.send(rejection(2, reason))
+                  else
+                    execute(session, store, entries, suites, arguments, maxLoad)
 
-              if gather() then
-                val missing: List[Text] = store.missing(entries.map(_.digest))
-
-                if !missing.nil
-                then
-                  val reason: Text = t"${missing.size} classpath entries were never received"
-                  session.send(rejection(2, reason))
-                else
-                  execute(session, store, entries, suites, arguments, maxLoad)
+                case Blobs.Gathered.Lost =>
+                  ()
 
             case _ =>
               session.send(rejection(3, t"the worker has no blob store"))
