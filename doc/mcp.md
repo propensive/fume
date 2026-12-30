@@ -110,7 +110,7 @@ across daemons. The `retention` setting (200 by default) is how many runs are ke
 replayed from the frames when asked for, through the same model a live run folds into; a run in
 flight is answered from its live model.
 
-A run is also called by a name, an animal (`otter`), which Pyrocosm issues it as it begins and
+A run is also called by a name, as `brave-otter`, which Pyrocosm issues it as it begins and
 its record keeps. Nothing else the machine's tools list — a session of Flame, a run of Flare, a
 build of Fury — is called the same while the run is in flight or among the newest 64 fume
 lists; an older run keeps its name as what it was called, which may by then be something
@@ -318,7 +318,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
               "type": "integer"
             },
             "name": {
-              "description": "the animal the run is called, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 64, and an older run keeps what it was called; absent for a run from before runs had names",
+              "description": "what the run is called, as `brave-otter`, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 64, and an older run keeps what it was called; absent for a run from before runs had names",
               "optional": true,
               "type": "string"
             },
@@ -1018,7 +1018,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
               "type": "integer"
             },
             "name": {
-              "description": "the animal the run is called, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 64, and an older run keeps what it was called; absent for a run from before runs had names",
+              "description": "what the run is called, as `brave-otter`, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 64, and an older run keeps what it was called; absent for a run from before runs had names",
               "optional": true,
               "type": "string"
             },
@@ -1423,7 +1423,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
                     "type": "integer"
                   },
                   "name": {
-                    "description": "the animal the run is called, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 64, and an older run keeps what it was called; absent for a run from before runs had names",
+                    "description": "what the run is called, as `brave-otter`, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 64, and an older run keeps what it was called; absent for a run from before runs had names",
                     "optional": true,
                     "type": "string"
                   },
@@ -2138,7 +2138,7 @@ The schema `fume://schema` serves, for fume's version at the time of writing:
           "type": "integer"
         },
         "name": {
-          "description": "the animal the run is called, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 64, and an older run keeps what it was called; absent for a run from before runs had names",
+          "description": "what the run is called, as `brave-otter`, which names it wherever its id does; nothing else the machine's tools list is called the same while the run is among the newest 64, and an older run keeps what it was called; absent for a run from before runs had names",
           "optional": true,
           "type": "string"
         },

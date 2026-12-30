@@ -103,7 +103,7 @@ object RunRecord:
 // `outcome` is `passed`, `failed`, `aborted` or `timed-out`, and absent while the run is in
 // flight.
 //
-// A run's `name` is the animal Pyrocosm issued it as it began (`pyrocosm.Names`), which nothing
+// A run's `name` is the one Pyrocosm issued it as it began (`pyrocosm.Names`), which nothing
 // else on the machine is called for as long as the run is among the newest the journal lists
 // (`Journal`); after that it is what the run was called. A record written before runs had names
 // has none, and reads as it always did.
