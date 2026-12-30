@@ -59,9 +59,10 @@ object Api:
       t"`none`"
 
   private[fume] val nameMemo: Text =
-    t"the animal the run is called, which names it wherever its id does; nothing else the " +
-      t"machine's tools list is called the same while the run is among the newest 64, and an " +
-      t"older run keeps what it was called; absent for a run from before runs had names"
+    t"what the run is called, as `brave-otter`, which names it wherever its id does; " +
+      t"nothing else the machine's tools list is called the same while the run is " +
+      t"among the newest 64, and an older run keeps what it was called; absent for " +
+      t"a run from before runs had names"
 
   private[fume] val statusMemo: Text =
     t"the test's collective status: `pass`, `fail`, `throws`, `check-throws`, " +

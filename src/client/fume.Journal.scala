@@ -53,7 +53,7 @@ import pyrocosm.{Activity, Inline, Job, Jobs, Names}
 // showing it, and what lets it be called off by its id. The registry holds no more of a run
 // than its name, who asked for it, how far it has got and how it ended; the record is here.
 //
-// Every run has a name, an animal, which Pyrocosm issues it as it is entered here
+// Every run has a name, as `brave-otter`, which Pyrocosm issues it as it is entered here
 // (`Names.shared`), so that nothing else on the machine, of fume's or another tool's, is called
 // the same, and which its record keeps. Every run which is listed holds its name: those in
 // flight, and the completed ones kept in memory (`history`). One which is no longer, and is
