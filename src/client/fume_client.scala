@@ -257,8 +257,8 @@ object ui:
       ( t"listenToken",
         t"the token `fume listen` expects of a controller: a file holding it, or the token" )
 
-  // The MCP server: `mcp-port` is the port the daemon serves it on, from its start. `retention`
-  // is how many runs the runs directory keeps.
+  // The MCP server: `mcp-port` is the port the daemon serves it on, from its start, where it
+  // is to have one of its own. `retention` is how many runs the runs directory keeps.
   val McpPort: Tool.PortSetting = fume.McpServer.listening
 
   val Retention =
@@ -465,7 +465,7 @@ private def dispatch()
               FumeBolts(FumeBolts.noMachine) )
 
           Narration.announce
-            ( t"  `fume swarm join <invitation> ${where.or(t"")}` admits this one to it" )
+            ( t"  `fume hub join <invitation> ${where.or(t"")}` admits this one to it" )
 
           Tool.NoMachine
 
@@ -848,7 +848,7 @@ private def dispatch()
                   runId )
                 ( () => watch.interrupt() )
 
-            Runs.prune(retention)
+            Journal.prune(retention)
             Server.open(journalId, model)
             display.let: display => Server.attach(journalId, display)
 
@@ -1254,7 +1254,7 @@ private def dispatch()
                   reason match
                     case Peer.Error.Reason.NoToken(_) =>
                       Narration.announce:
-                        t"  this machine holds no token for ${machine.name}; `fume swarm join` it"
+                        t"  this machine holds no token for ${machine.name}; `fume hub join` it"
 
                     case _ => ()
 
@@ -1435,8 +1435,11 @@ private def dispatch()
             // `0 of 0 suites passed` would read like a clean run; nothing ran at all. This
             // is the shape of an abort — Ctrl+C at the load gate, or before the first suite
             // began — and of a selection that admitted no suite.
-            Narration.conclude:
+            // The line opens with the run's name, by which it is asked after from here on.
+            val tally: Text =
               if ran == 0 then t"no tests were run" else t"${ran - failures} of $ran suites passed"
+
+            Narration.conclude(Journal.name(journalId).lay(tally) { name => t"$name: $tally" })
 
             // Last, so that it is the line a CI log ends on.
             if timedOut()
@@ -1613,26 +1616,44 @@ private def dispatch()
       val surplus: Boolean = !rest.operands(valued).nil
 
       ambient:
-        // The service is started with the daemon, which the first invocation may have only
-        // just done: its port is waited for briefly before it is said not to be served.
-        def port(tries: Int): Optional[Int] = fume.McpServer.service.bound match
+        // On a port of its own the server is at that port; with none (`mcp-port 0`) it is a
+        // mount of the daemon, which the machine's hub answers for at its origin: on the port
+        // the hub says it serves, and on its usual one if it has still not said. The service
+        // is started with the daemon, and the hub linked to, which the first invocation may
+        // have only just done: both are waited for briefly before the address is said, or
+        // the server is said not to be served.
+        def mounted: Boolean = pyrocosm.Presence.shared.mounts().has(pyrocosm.Mount.mcp)
+
+        def origin: Optional[Int] =
+          pyrocosm.Swarm.of(Fume.name).let: swarm =>
+            pyrocosm.Presences.hub(swarm.nodes(), swarm.node)
+
+        def address(tries: Int): Optional[Text] = fume.McpServer.service.bound match
           case port: Int =>
-            port
+            t"http://localhost:$port/mcp"
 
           case _ =>
-            if tries == 0 then Unset else
-              snooze(0.1*Second)
-              port(tries - 1)
+            val hub: Optional[Int] = if mounted then origin else Unset
+
+            hub.let { port => t"http://localhost:$port/mcp" }.or:
+              if tries > 0 then
+                snooze(0.1*Second)
+                address(tries - 1)
+              else if mounted then t"http://localhost:${pyrocosm.Ports.hub}/mcp"
+              else Unset
 
         if !unknown.nil || surplus then Fume.misuse(t"fume mcp", unknown)
         else
           // Where it is served is what was asked, and is said on standard output.
-          port(20) match
-            case port: Int =>
-              Narration.conclude(t"serving MCP at http://localhost:$port/mcp while the daemon runs")
+          address(50) match
+            case address: Text =>
+              Narration.conclude(t"serving MCP at $address while the daemon runs")
 
+              // A server on a port of its own is at the hub's origin as well; one with none
+              // has just been said to be there.
               Narration.conclude:
-                t"the machine's Pyrocosm hub serves it with every tool's, at its own /mcp"
+                if mounted then t"that is the machine's Pyrocosm hub, which serves every tool's"
+                else t"the machine's Pyrocosm hub serves it with every tool's, at its own /mcp"
 
             case _ =>
               Narration.announce(t"the MCP server is not being served: its port could not be taken")
@@ -1642,7 +1663,7 @@ private def dispatch()
     // `fume listen [--listen-port]` — accept runs from controllers on other machines until
     // Ctrl+C, as the daemon does for as long as it lives when a config says `listen`. The
     // listener is advertised on the swarm, so a machine which has joined this one finds it by
-    // name; `fume swarm invite` is how it joins.
+    // name; `fume hub invite` is how it joins.
     case ui.Listen() :: rest =>
       // The listener's port, and the reader of everything else it declares, whose flags are
       // read here, while the command line is there to read. A port which is not one is
@@ -1672,7 +1693,7 @@ private def dispatch()
             Narration.announce(t"listening for fume controllers on port $number (Ctrl+C to stop)")
 
             Narration.announce:
-              t"`fume swarm invite` here admits another machine, which then runs with --machine"
+              t"`fume hub invite` here admits another machine, which then runs with --machine"
 
             Runs.locate()
 
@@ -1798,7 +1819,7 @@ private object Executor:
   // for runs, and then each declared in a `machine` block whose name the swarm did not offer.
   //
   // A machine on the swarm is reached by what its node advertises — its addresses, nearest
-  // first, its `listen` port and its identity — and by the token a `fume swarm join` recorded
+  // first, its `listen` port and its identity — and by the token a `fume hub join` recorded
   // for it, under the name it was joined as. A machine which joined THIS one instead
   // advertises itself too, under its hostname, but granted this one no token, which the run
   // reports when it is chosen. A declaration of the same identity lends its name and token to

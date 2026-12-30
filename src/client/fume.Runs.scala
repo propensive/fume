@@ -200,9 +200,11 @@ object Runs:
         inner.frame(frame)
 
   // Deletes the oldest runs beyond `retention`, and any directory of a run that never wrote a
-  // record.
-  def prune(retention: Int): Unit =
-    ids.skip(retention.max(0)).each: id => directory(id).let(Filing.wipe(_))
+  // record: the ids of those it deleted.
+  def prune(retention: Int): List[Text] =
+    val surplus: List[Text] = ids.skip(retention.max(0))
+    surplus.each: id => directory(id).let(Filing.wipe(_))
+    surplus
 
   // How far a run's results can be served: every suite's frames readable (`available`), some
   // of them (`partial`), none because the suites' event schema is not this fume's

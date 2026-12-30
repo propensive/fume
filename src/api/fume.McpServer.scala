@@ -51,8 +51,8 @@ import pyrocosm.{McpService, Tool}
 //
 // No tool takes an optional parameter: synesthesia lists every parameter as required, so a
 // tool with a sensible default is a tool of its own (`runs` and `runsIn`), and `last` names
-// the newest run wherever a run id is taken. Every answer is a JSON value of an `Api` type,
-// whose schema `fume://schema` serves.
+// the newest run wherever a run id is taken, as a run's name names it. Every answer is a JSON
+// value of an `Api` type, whose schema `fume://schema` serves.
 //
 // It is made from the server every Pyrocosm tool's is (`pyrocosm.McpServer`), which gives it its
 // session, its version, its documentation, and the four tools every daemon answers: `daemon`,
@@ -91,7 +91,8 @@ object McpServer extends pyrocosm.McpServer(t"fume"):
     def tests(classpath: Text, terms: Text): List[Api.IndexedTest]
     def latest: Optional[Api.RunDetail]
     def launch(classpath: Text, terms: Text): Api.RunSummary
-    // The id of the run a word names, `last` being the newest; any other word is itself.
+    // The id of the run a word names, `last` being the newest, and a run's name its own; any
+    // other word is itself.
     def resolve(id: Text): Text
 
   @volatile
@@ -115,40 +116,45 @@ object McpServer extends pyrocosm.McpServer(t"fume"):
   @tool
   @about
     ( "One run in detail: its classpath, selection, each suite's totals, and whether results are " +
-      "available; `id` may be `last`" )
+      "available; `id` may be a run's name, or `last`" )
   def run(id: Text): Api.RunDetail = answering.run(id)
 
   @tool
   @about
     ( "Every test of a run with its status, and its measurements for a benchmark, stress test or " +
-      "profile; `run` may be `last`" )
+      "profile; `run` may be a run's name, or `last`" )
   def results(run: Text): List[Api.TestResult] = answering.results(run)
 
   @tool
-  @about("The tests of one suite of a run, by the suite's class name; `run` may be `last`")
+  @about
+    ( "The tests of one suite of a run, by the suite's class name; `run` may be a run's name, " +
+      "or `last`" )
   def suiteResults(run: Text, suite: Text): List[Api.TestResult] =
     answering.suiteResults(run, suite)
 
   @tool
   @about
     ( "The failing tests of a run with their diagnostics — message, stack trace, captured " +
-      "values, expected and found — and any error that ended a suite; `run` may be `last`" )
+      "values, expected and found — and any error that ended a suite; `run` may be a run's " +
+      "name, or `last`" )
   def failures(run: Text): Api.Failures = answering.failures(run)
 
   @tool
-  @about("One test of a run by its 6-hex id, moniker, or slash-joined path; `run` may be `last`")
+  @about
+    ( "One test of a run by its 6-hex id, moniker, or slash-joined path; `run` may be a run's " +
+      "name, or `last`" )
   def test(run: Text, test: Text): List[Api.TestResult] = answering.test(run, test)
 
   @tool
   @about
-    ( "The benchmarks, stress tests and profiles of a run with their records; `run` may be " +
-      "`last`" )
+    ( "The benchmarks, stress tests and profiles of a run with their records; `run` may be a " +
+      "run's name, or `last`" )
   def benchmarks(run: Text): List[Api.TestResult] = answering.benchmarks(run)
 
   @tool
   @about
-    ( "What a suite of a run printed outside its report, on stdout and stderr; `run` may be " +
-      "`last`" )
+    ( "What a suite of a run printed outside its report, on stdout and stderr; `run` may be a " +
+      "run's name, or `last`" )
   def captured(run: Text, suite: Text): Text = answering.captured(run, suite)
 
   @tool
@@ -189,17 +195,17 @@ object McpServer extends pyrocosm.McpServer(t"fume"):
   @about("The newest run in detail, as `run` answers for `last`")
   def latest: Text = answering.latest.let(_.in[Json].show).or(t"{}")
 
-  // The port the daemon serves this server on, from its start: 8092, unless `mcp-port` (or
-  // `--mcp-port`) says another. Declared here, beside the service which reads it, and named
-  // among Fume's settings as `ui.McpPort`.
+  // The port the daemon serves this server on, from its start: none of its own (0) where
+  // neither `mcp-port` nor `--mcp-port` says one, since the machine's hub answers for the
+  // server at its own `/mcp`, and the port either names otherwise. Declared here, beside the
+  // service which reads it, and named among Fume's settings as `ui.McpPort`.
   val listening: Tool.PortSetting =
-    Tool.port
-      ( t"mcpPort", pyrocosm.Ports.fumeMcp, t"the port on which the daemon serves the MCP server" )
+    Tool.port(t"mcpPort", 0, t"the port on which the daemon serves the MCP server")
 
-  // The `mcp` service, which the daemon runs for as long as it lives: Pyrocosm's own, serving
-  // this server at `/mcp` on its port, where the hub finds it by its advert and answers for it
-  // beside every other tool's. The port is a setting the service declares, so that its flag is
-  // read where the daemon starts as its keyword in a configuration is. The dashboard chains
-  // the service's `answer` after its own assets.
+  // The `mcp` service, which the daemon runs for as long as it lives: Pyrocosm's own, which
+  // the machine's hub answers for at its `/mcp`, beside every other tool's, and which serves
+  // this server at `/mcp` on a port of its own only where one is set. The port is a setting
+  // the service declares, so that its flag is read where the daemon starts as its keyword in
+  // a configuration is. The dashboard chains the service's `answer` after its own assets.
   val service: McpService =
     unsafely(McpService(McpServer, listening.default, declared = List(listening.setting)))

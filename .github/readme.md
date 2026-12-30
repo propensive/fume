@@ -28,7 +28,7 @@ fume run -c out.jar --coverage my.Class # record which tests reach that class's 
 fume run -c out.jar --machine laptop    # run the selection on another machine's fume
 fume run --program suites.js            # run a program's suites, where there is no JVM
 fume listen                             # accept runs sent from other machines until Ctrl+C
-fume swarm invite                       # admit another machine to this one's swarm
+fume hub invite                         # admit another machine to this one's swarm
 fume install                            # install tab-completions and the manpage
 fume about                              # fume's version, and the daemon serving it
 fume --version                          # the version alone
@@ -284,7 +284,8 @@ daemon to serve the dashboard from the moment it starts, for as long as it lives
 `http://localhost:8090/fume/` whenever fume is in use. That address is the machine's Pyrocosm
 hub, which serves every Pyrocosm tool's front-end under one origin; `port` serves the dashboard
 on a port of its own as well. The MCP server needs no keyword: the daemon serves it from its
-start, on `mcp-port` (8092 by default). `fume quit` stops them all.
+start, through the same hub, and on a port of its own where `mcp-port` names one. `fume quit`
+stops them all.
 
 ### Tests over several axes
 
@@ -326,13 +327,14 @@ them through the same model a live run folds into, whenever they are asked for.
 ## Querying runs from an agent
 
 The daemon is an [MCP](https://modelcontextprotocol.io/) server, built on Soundness's
-synesthesia, which an agent queries about runs: it is served at `http://localhost:8092/mcp`
-for as long as the daemon lives (`fume mcp` says where), at the machine's Pyrocosm hub,
-`http://localhost:8090/mcp`, with every other Pyrocosm tool's, and at `/mcp` on the dashboard's
-port whenever the dashboard serves. Claude Code connects with:
+synesthesia, which an agent queries about runs: it is served for as long as the daemon lives
+by the machine's Pyrocosm hub, at `http://localhost:8090/mcp` (`fume mcp` says where), with
+every other Pyrocosm tool's, so fume's tools are there as `fume_runs`, `fume_failures` and the
+rest; and at `/mcp` under the dashboard's address whenever the dashboard serves. Claude Code
+connects with:
 
 ```sh
-claude mcp add --transport http fume http://localhost:8092/mcp
+claude mcp add --transport http fume http://localhost:8090/mcp
 ```
 
 Its tools answer in JSON: `runs` and `runsIn` list runs; `run` describes one; `results`,
@@ -347,7 +349,9 @@ shell and the other tools follow as it goes, until `cancel` aborts it. `cancel` 
 in flight in the daemon, by its id, as Ctrl+C would. Beside them are the tools every Pyrocosm
 daemon answers: `daemon`, for what it is and serves, and `jobs` and `job`, for the daemon's jobs,
 among which every run in flight is one. `last` names the newest run wherever a run id is taken.
-`--mcp-port`, or `mcp-port` in a configuration, moves the server from port 8092. The resources
+`--mcp-port`, or `mcp-port` in a configuration, gives the server a port of its own as well,
+where it serves fume's tools alone, under their own names: `mcp-port 8092` keeps it at
+`http://localhost:8092/mcp`, where earlier releases served it by default. The resources
 `fume://schema` (the JSON Schema of every answer), `fume://docs` (the server's documentation,
 also at [doc/mcp.md](/doc/mcp.md)) and
 `fume://runs/latest` describe the rest.
@@ -414,8 +418,8 @@ locally. Tests that read fixture files by path will not find them on the worker 
 version.
 
 The machines a run can go to are those of the *swarm*, which every Pyrocosm tool's daemon is a
-node of: `fume swarm` lists them. Two machines are paired once, for every Pyrocosm tool, by an
-invitation — `fume swarm invite` on the worker prints one word, and `fume swarm join <word>
+node of: `fume hub` lists them. Two machines are paired once, for every Pyrocosm tool, by an
+invitation — `fume hub invite` on the worker prints one word, and `fume hub join <word>
 laptop` on the controller records that machine as `laptop`, with its certificate fingerprint
 and the token it granted. From then on `--machine laptop` finds the worker by what its node
 advertises — its addresses, the port its listener is on, its identity — and tab-completion of
@@ -433,7 +437,7 @@ tel 1.0
 machine linux-box
   host      build.example.org
   port      8091
-  identity  sha256:3f9a…                     # from `fume swarm identity` on that machine
+  identity  sha256:3f9a…                     # from `fume hub identity` on that machine
   token     ~/.config/pyrocosm/tokens/linux-box   # a file holding the worker's token
   capability linux x86-64 quiet
 ```

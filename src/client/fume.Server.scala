@@ -151,17 +151,22 @@ object Dashboard:
 
   // A run in the list of runs: one mark, for how it stands — in flight, passed, failed, or
   // stopped short — and its name, which is its record's, with what else is worth knowing of
-  // it in a note beneath, set smaller. The selected run is its item's to say (`selected`), and
-  // each renderer's to draw.
-  def title(record: RunRecord): List[Inline] =
+  // it in a note beneath, set smaller. A name the run no longer holds (`held`), which may by
+  // now be something else's, is set fainter; a run with no name is called by where it is from.
+  // The selected run is its item's to say (`selected`), and each renderer's to draw.
+  def title(record: RunRecord, held: Boolean = true): List[Inline] =
     val standing: Inline = record.outcome.lay(Inline.glyph(Tone.Accent, pyrocosm.Glyph.Running)):
       case RunRecord.passed => Inline.glyph(Tone.Success, pyrocosm.Glyph.Check)
       case RunRecord.failed => Inline.glyph(Tone.Failure, pyrocosm.Glyph.Cross)
       case _                => Inline.glyph(Tone.Warning, pyrocosm.Glyph.Warning)
 
-    List(standing, Inline.Textual(t" "), Inline.Textual(record.name))
+    val called: Inline = record.name.lay(Inline.Textual(record.title): Inline): name =>
+      if held then Inline.Textual(name) else Inline.Toned(Tone.Muted, List(Inline.Textual(name)))
 
-  // The note beneath a run's name, its parts separated by a dot: `when` it started; how it
+    List(standing, Inline.Textual(t" "), called)
+
+  // The note beneath a run's name, its parts separated by a dot: where the run is from, when
+  // its name is not that already; `when` it started; how it
   // went — its tests' count, or how many of them failed, or, for a run with no totals, the
   // word for its outcome; who launched it, when that was not a human at a terminal — an
   // agent or an MCP client, with its icon, or the machine whose fume sent it here; and the
@@ -201,8 +206,13 @@ object Dashboard:
       record.platform.lay(Nil: List[List[Inline]]): platform =>
         List(Inline.text(Phrases.onMachine(RunRecord.platformName(platform))()))
 
+    // A run called by its name is from somewhere its title no longer says.
+    val place: List[Inline] =
+      if record.name.absent || record.place == t"" then Nil
+      else Inline.text(record.place) + List(Inline.Textual(t" · "))
+
     val rest: List[List[Inline]] = List(Inline.text(result)) + launcher + machine + platform
-    Inline.text(when) + rest.bind: part => Inline.Textual(t" · ") :: part
+    place + Inline.text(when) + rest.bind: part => Inline.Textual(t" · ") :: part
 
   // The word for how a run stands: one of the outcomes a record knows, in the reader's
   // language, or whatever else a record says, as it says it; `running`, while it says nothing.
@@ -314,8 +324,9 @@ final class Dashboard(locale: Locale[Tongue.Chrome] = Tongue.english):
   // second, so a relative time keeps current.
   private def when(started: Instant over Unix): Text = pyrocosm.Timing.ago(started, locale)
 
-  // What a run is called: its record's name, which no suite starting or finishing changes.
-  private def nameOf(run: Journal.Run): Text = run.record.name
+  // What a run is called: the name it holds, or its record's title, neither of which a suite
+  // starting or finishing changes.
+  private def nameOf(run: Journal.Run): Text = run.name.or(run.record.title)
 
   // A run in flight as an activity: its name, its board's gauge, with the board's caption and
   // verdict as its state, and the action selecting the run, so its card opens the run's view.
@@ -332,7 +343,7 @@ final class Dashboard(locale: Locale[Tongue.Chrome] = Tongue.english):
     Activity(run.id, Inline.text(nameOf(run)), status, destination, state)
 
   private def runItem(run: Journal.Run): Block.Item =
-    val title: List[Inline] = Dashboard.title(run.record)
+    val title: List[Inline] = Dashboard.title(run.record, run.held)
     val host: Text = Machine.Identity.local.hostname
     val note: List[Inline] = Dashboard.note(run.record, when(run.record.started), host, locale)
     val chosen: Boolean = selected == run.id

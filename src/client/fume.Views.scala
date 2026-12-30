@@ -50,7 +50,7 @@ object Views:
     val record: RunRecord = run.record
 
     Api.RunSummary
-      ( record.id, record.workspace, record.invoker, record.machine, record.started,
+      ( record.id, record.name, record.workspace, record.invoker, record.machine, record.started,
         record.finished, record.outcome, record.duration.let(millis), record.selection,
         record.scheduled.size, record.totals.let(totals) )
 
@@ -274,10 +274,18 @@ object Views:
       Api.Daemon
         ( pyrocosm.Platform.pid, version, started, Runs.directory.let(_.encode).or(t"") )
 
-    // A front-end on port 0 took a port of its own, which the shared presence knows.
+    // A front-end on port 0 has no port of its own while the machine's hub answers for it, and
+    // takes one only where the hub cannot, which the shared presence knows. Where a browser
+    // on this machine finds it is what the swarm says of this daemon's node, as the presence
+    // holds it: its path at the hub's origin, or its own port where there is no such origin.
     def service(entry: (Text, Int)): Api.Service =
       val port: Int = if entry(1) == 0 then pyrocosm.Presence.shared.web().or(0) else entry(1)
-      Api.Service(entry(0), port)
+
+      val url: Optional[Text] =
+        if entry(0) != t"serve" then Unset
+        else pyrocosm.Presence.shared.peers().seek(_.self).let(_.url)
+
+      Api.Service(entry(0), port, url)
 
     val services: List[Api.Service] = Server.services.map(service)
 

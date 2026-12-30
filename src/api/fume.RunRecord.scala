@@ -102,6 +102,11 @@ object RunRecord:
 // Vocabularies: `invoker` is `human`, `claude`, `codex`, `github-actions`, `remote` or `mcp`;
 // `outcome` is `passed`, `failed`, `aborted` or `timed-out`, and absent while the run is in
 // flight.
+//
+// A run's `name` is the animal Pyrocosm issued it as it began (`pyrocosm.Names`), which nothing
+// else on the machine is called for as long as the run is among the newest the journal lists
+// (`Journal`); after that it is what the run was called. A record written before runs had names
+// has none, and reads as it always did.
 case class RunRecord
   ( id:        Text,
     version:   Text,
@@ -117,14 +122,21 @@ case class RunRecord
     scheduled: List[Text],
     suites:    List[RunRecord.Suite],
     totals:    Optional[RunRecord.Totals],
-    platform:  Optional[Text] = Unset ):
+    platform:  Optional[Text] = Unset,
+    name:      Optional[Text] = Unset ):
 
   def running: Boolean = finished.absent
   def duration: Optional[Duration] = finished.let(_ - started)
   def failures: Int = suites.count(!_.passed)
 
-  // What the run is called, from its first moment to its last: the directory it was invoked
-  // from. A run with no directory — another fume's, run here — is called by the machine which
-  // asked for it, and any other by its id.
-  def name: Text =
-    RunRecord.name(workspace, if invoker == RunRecord.remote then client else t"run $id")
+  // Where the run is from, from its first moment to its last: the directory it was invoked
+  // from, or, for a run with no directory — another fume's, run here — the machine which asked
+  // for it; empty where it has neither.
+  def place: Text = RunRecord.name(workspace, if invoker == RunRecord.remote then client else t"")
+
+  // What a run with no name is called: where it is from, or, failing that, its id.
+  def title: Text = if place == t"" then t"run $id" else place
+
+  // The run in a line which has room for no more, as its job is titled: its name and where it
+  // is from, or its title alone where it has no name.
+  def label: Text = name.lay(title): name => if place == t"" then name else t"$name · $place"
