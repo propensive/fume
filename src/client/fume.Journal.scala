@@ -55,10 +55,10 @@ import pyrocosm.{Activity, Inline, Job, Jobs, Names}
 //
 // Every run has a name, an animal, which Pyrocosm issues it as it is entered here
 // (`Names.shared`), so that nothing else on the machine, of fume's or another tool's, is called
-// the same, and which its record keeps. The machine has some 250 animals for every tool, and
-// the runs directory keeps 200 runs by default, so not every run fume remembers holds its name:
-// the runs in flight and the newest completed ones do, `named` of them in all, and an older
-// run's name is given back, and is from then on only what the run was called (`Run#held`). A
+// the same, and which its record keeps. Every run which is listed holds its name: those in
+// flight, and the completed ones kept in memory (`history`). One which is no longer, and is
+// only in the runs directory, gives its name back, which is from then on only what the run was
+// called (`Run#held`): what is held is written in one small file for the whole machine. A
 // run which leaves the history altogether (`prune`) gives its name back too. The names of the
 // newest runs are taken again (`Names#claim`) when the history is loaded, since a name is its
 // holder's only for as long as that daemon lives; one which something else has been issued
@@ -97,15 +97,10 @@ object Journal:
   // The tool the names are issued for.
   private val tool: Text = t"fume"
 
-  // How many of the runs listed hold their names: those in flight, and the newest completed.
-  // Fewer than the history, of which a dashboard's column shows a screenful at once, and few
-  // enough of the machine's 250 animals to leave the other tools theirs.
-  val named: Int = 40
-
   // The completed runs kept in memory. Old enough runs fall off the end: the daemon is
   // long-lived, and an unbounded history would grow without limit; the directory keeps the
   // rest, up to the retention setting.
-  private val history: Int = 64
+  val history: Int = 64
 
   private val mutex: Mutex = Mutex()
 
@@ -166,14 +161,9 @@ object Journal:
   private def completedRuns(): List[Run] = completed0.or:
     def inFlight(record: RunRecord): Boolean = active0.exists(_.id == record.id)
     val records: List[RunRecord] = Runs.load(history).filter(!inFlight(_)).map(restore)
-    val loaded: List[Run] = adopt(records, Names.shared, named - active0.size)
+    val loaded: List[Run] = adopt(records, Names.shared, history)
     completed0 = loaded
     loaded
-
-  // Leaves their names with the newest runs alone, the runs in flight first.
-  private def resettle(): Unit =
-    completed0.let: completed =>
-      completed0 = settle(completed, Names.shared, named - active0.size)
 
   private def amend(id: Text)(lambda: Run => Run): Unit =
     active0 = active0.map: run => if run.id == id then lambda(run) else run
@@ -212,8 +202,15 @@ object Journal:
       Runs.locate()
       val started: Instant over Unix = now()
 
-      val id: Text = reserved.or(Runs.id(started))
-      completedRuns()
+      val completed: List[Run] = completedRuns()
+
+      // An id no run listed has: two which start in one second may be given the same digits,
+      // and the second would take the place of the first.
+      def fresh(): Text =
+        val id: Text = Runs.id(started)
+        if active0.exists(_.id == id) || completed.exists(_.id == id) then fresh() else id
+
+      val id: Text = reserved.or(fresh())
       val name: Text = Names.shared.issue(tool)
 
       val record: RunRecord =
@@ -222,7 +219,6 @@ object Journal:
             classpath, selection, scheduled, Nil, Unset, platform, name )
 
       active0 = Run(record, Unset, true) :: active0
-      resettle()
       Runs.write(record)
       Jobs.shared.begin(Inline.text(record.label), invoker, id = id)(cancel)
       record.id
@@ -289,8 +285,8 @@ object Journal:
         // `keep` is resolved. The history may have been loaded from disk while this run was in
         // flight, and so hold its record already.
         val extended: List[Run] = done :: completedRuns().filter(_.id != id)
-        completed0 = extended.keep(history)
-        resettle()
+        // A run which falls off the end gives its name back.
+        completed0 = settle(extended, Names.shared, history).keep(history)
 
       case _ =>
         ()

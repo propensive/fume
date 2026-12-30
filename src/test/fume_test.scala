@@ -2856,25 +2856,26 @@ object Tests extends Suite(m"Fume tests"):
 
       . assert(_ == (true, true, true))
 
-      test(m"only the newest runs listed hold their names, and an older one keeps its as it was"):
+      test(m"every run which is listed holds its name, and one listed no longer gives it back"):
         val first: Text = start(List(t"o.Tests"))
         val name: Optional[Text] = Journal.name(first)
         Journal.finish(first, Journal.Outcome.Passed, Unset)
 
         var count: Int = 0
 
-        while count < Journal.named do
+        while count < Journal.history - 1 do
           Journal.finish(start(List(t"o.Tests")), Journal.Outcome.Passed, Unset)
           count += 1
 
-        val run: Optional[Journal.Run] = Journal.completed.seek(_.id == first)
+        val last: Optional[Boolean] = Journal.completed.seek(_.id == first).let(_.held)
+        Journal.finish(start(List(t"o.Tests")), Journal.Outcome.Passed, Unset)
+        val listed: Boolean = Journal.completed.exists(_.id == first)
         def named(entry: pyrocosm.Names.Entry): Boolean = name.lay(false)(_ == entry.name)
         val free: Boolean = !pyrocosm.Names.shared.held.exists(named(_))
 
-        ( run.let(_.held), run.let(_.record.name) == name, free,
-          Journal.completed.count(_.held) <= Journal.named )
+        (last, listed, free, Journal.completed.count(_.held))
 
-      . assert(_ == (false, true, true, true))
+      . assert(_ == (true, false, true, 64))
 
       test(m"a record written before runs had names is read, and has none"):
         val written: Text = RunRecord.write(record(t"20231114-222100-abcd", Unset))

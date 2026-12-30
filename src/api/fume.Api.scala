@@ -60,7 +60,7 @@ object Api:
 
   private[fume] val nameMemo: Text =
     t"the animal the run is called, which names it wherever its id does; nothing else the " +
-      t"machine's tools list is called the same while the run is among the newest 40, and an " +
+      t"machine's tools list is called the same while the run is among the newest 64, and an " +
       t"older run keeps what it was called; absent for a run from before runs had names"
 
   private[fume] val statusMemo: Text =
