@@ -2362,20 +2362,26 @@ object Tests extends Suite(m"Fume tests"):
 
           script.toFile.nn.setExecutable(true)
 
-          supervise:
-            Program(script.toString.tt, Unset).let: program =>
-              val outcomes: scala.collection.mutable.ListBuffer[Text] =
-                scala.collection.mutable.ListBuffer()
+          // The threads the program is read on are ended before the test's value is had, so
+          // they are not the test's to account for.
+          scala.caps.unsafe.unsafeDiscardUses:
+            supervise:
+              Program(script.toString.tt, Unset).let: program =>
+                val outcomes: scala.collection.mutable.ListBuffer[Text] =
+                  scala.collection.mutable.ListBuffer()
 
-              val sink: EventStream.Sink =
-                EventStream.Sink.decoding:
-                  case completed: TestEvent.TestCompleted => outcomes.append(completed.outcome.outcome)
-                  case _                                  => ()
+                val sink: EventStream.Sink =
+                  EventStream.Sink.decoding:
+                    case completed: TestEvent.TestCompleted =>
+                      outcomes.append(completed.outcome.outcome)
 
-              val outcome: Optional[EventStream.Outcome] =
-                program.frames(t"fume.Tiny", Nil)(sink, () => false, (_, _) => ())
+                    case _ =>
+                      ()
 
-              (program.suites(), outcomes.toList.to(List), outcome)
+                val outcome: Optional[EventStream.Outcome] =
+                  program.frames(t"fume.Tiny", Nil)(sink, () => false, (_, _) => ())
+
+                (program.suites(), outcomes.toList.to(List), outcome)
 
       . assert: result =>
           result ==
@@ -2721,7 +2727,9 @@ object Tests extends Suite(m"Fume tests"):
         val request: Http.Request =
           Http.Request(Http.Post, 1.1, t"localhost".as[Host], t"/mcp", headers, spring)
 
-        val response: Optional[Http.Response] = supervise(McpServer.service.respond(request))
+        // Answered on threads which are ended before the response is returned.
+        val response: Optional[Http.Response] =
+          scala.caps.unsafe.unsafeDiscardUses(supervise(McpServer.service.respond(request)))
 
         def text(response: Http.Response): Text = response.body match
           case Http.Body.Fixed(data)     => data.read[Text]

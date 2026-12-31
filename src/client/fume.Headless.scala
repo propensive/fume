@@ -66,8 +66,11 @@ object Headless:
       // On a thread of its own, supervised there: the request that launched it has returned.
       // The thread is the JVM's own, as nothing in Soundness starts work which outlives the
       // monitor it was asked for under, and the only monitor here is the request's.
+      // So the threads it is supervised on are that thread's, and nobody's to account for.
       val runnable: Runnable = new Runnable:
-        def run(): Unit = safely(supervise(execute(id, classpath, suites, terms, aborted))).unit
+        def run(): Unit =
+          scala.caps.unsafe.unsafeDiscardUses:
+            safely(supervise(execute(id, classpath, suites, terms, aborted))).unit
 
       val thread = new Thread(runnable, s"fume-run-${id.s}")
       thread.setDaemon(true)
