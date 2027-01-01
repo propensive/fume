@@ -19,7 +19,7 @@ object settings:
   // `org.scala-lang` artifact to it, since the pinned libraries name the release each was built
   // with. The fork stays TASTy-compatible across its patch releases, which is what every such
   // pin assumes.
-  val scalaVersion = "3.11.0-73957e0a02a6938a-pro-1.12.0"
+  val scalaVersion = "3.11.0-1290e9d4f654750c-pro-1.13.2"
 
   // This build's version. A release's version is declared once, by its tag: the release
   // (release.sh in propensive/.github) and a snapshot (snapshot.sh) both name it in
@@ -217,16 +217,13 @@ trait Project extends Module:
 trait Component(dependencies: PublishModule*) extends Fork:
   override def scalacOptions = settings.scalaOptions ++ settings.predef
 
-  // The beneficence plugin writes `META-INF/givens/<typeclass>` and `META-INF/services/probably.Suite`
-  // into every module that contributes an entry, so each is a *fragment* of a build-wide index rather
-  // than a whole file. Mill's default assembly rules are last-one-wins, which silently truncates
-  // them: fume's Soundness dependency arrives as eight bundle jars which collide on dozens of such
-  // entries, and `beneficence` reads the index at runtime through `getResources`. Concatenate
-  // instead, exactly as the Soundness build does (`mergeRules`). Every fragment ends with a newline,
-  // so the empty separator is correct. `META-INF/services/probably.Suite` is also precisely the
-  // index fume itself reads to discover suites on a user-supplied classpath.
+  // Probably's plugin writes `META-INF/services/probably.Suite` into every module that
+  // contributes an entry, so each is a *fragment* of a build-wide index rather than a whole file.
+  // Mill's default assembly rules are last-one-wins, which silently truncates them. Concatenate
+  // instead, exactly as the Soundness build does (`mergeRules`). Every fragment ends with a
+  // newline, so the empty separator is correct. `META-INF/services/probably.Suite` is also
+  // precisely the index fume itself reads to discover suites on a user-supplied classpath.
   override def assemblyRules = super.assemblyRules ++ Seq(
-    mill.javalib.Assembly.Rule.AppendPattern("META-INF/givens/.*"),
     mill.javalib.Assembly.Rule.AppendPattern("META-INF/services/.*"))
   def moduleId: String = moduleDir.last
   def moduleDeps: Seq[PublishModule] = dependencies
@@ -340,7 +337,7 @@ object fume extends Project:
     // assembled JAR.
     def prependShellScript = ""
 
-  // A `Suite` is not a main class (Soundness #1963): the beneficence plugin writes the
+  // A `Suite` is not a main class (Soundness #1963): Probably's plugin writes the
   // `META-INF/services/probably.Suite` index a host reads to discover suites, so the plugin
   // must run on this module or `fume run -c` finds nothing. `fume.runTests` is a plain-`java`
   // entry point that drives `Tests.invoke` in-process, for `make test` and the shared CI.
@@ -348,7 +345,7 @@ object fume extends Project:
     def mvnDeps = Task:
       settings.soundnessDeps(deps.soundness(), deps.pyrocosm())
         ++ Seq(mvn"dev.propensive:pyrocosm-harness:${deps.pyrocosm()}")
-    def scalacPluginMvnDeps = Task(Seq(mvn"dev.propensive:beneficence-plugin:${deps.soundness()}"))
+    def scalacPluginMvnDeps = Task(Seq(mvn"dev.propensive:probably-plugin:${deps.soundness()}"))
     def finalMainClass = "fume.runTests"
 
 // The release: the library modules' jars, each with its POM and ivy.xml embedded under

@@ -223,8 +223,10 @@ object Suites:
     import probates.cancelProbate
     import threads.platformThreads
 
+    // The threads it is supervised on are ended before it returns: they are the machine's,
+    // and no more its caller's to account for than they would be whoever's called that.
     val streamed: Optional[List[Scheduled]] =
-      safely(supervise(schedule(classpath, suite, args)))
+      scala.caps.unsafe.unsafeDiscardUses(safely(supervise(schedule(classpath, suite, args))))
 
     streamed.or(listing(classpath, suite, args))
 
